@@ -28,6 +28,8 @@
 #define KXMLShowFunctionID QStringLiteral("ID")
 #define KXMLShowFunctionStartTime QStringLiteral("StartTime")
 #define KXMLShowFunctionDuration QStringLiteral("Duration")
+#define KXMLShowFunctionFadeIn QStringLiteral("FadeIn")
+#define KXMLShowFunctionFadeOut QStringLiteral("FadeOut")
 #define KXMLShowFunctionColor QStringLiteral("Color")
 #define KXMLShowFunctionLocked QStringLiteral("Locked")
 
@@ -37,6 +39,8 @@ ShowFunction::ShowFunction(quint32 id, QObject *parent)
     , m_functionId(Function::invalidId())
     , m_startTime(UINT_MAX)
     , m_duration(0)
+    , m_fadeInSpeed(Function::defaultSpeed())
+    , m_fadeOutSpeed(Function::defaultSpeed())
     , m_color(QColor())
     , m_locked(false)
     , m_intensityOverrideId(-1)
@@ -103,6 +107,40 @@ quint32 ShowFunction::duration(const Doc *doc) const
         return 0;
 
     return f->totalDuration();
+}
+
+void ShowFunction::setFadeInSpeed(uint speed)
+{
+    if (speed == m_fadeInSpeed)
+        return;
+
+    m_fadeInSpeed = speed;
+    emit fadeInSpeedChanged();
+}
+
+uint ShowFunction::fadeInSpeed() const
+{
+    return m_fadeInSpeed;
+}
+
+void ShowFunction::setFadeOutSpeed(uint speed)
+{
+    if (speed == m_fadeOutSpeed)
+        return;
+
+    m_fadeOutSpeed = speed;
+    emit fadeOutSpeedChanged();
+}
+
+uint ShowFunction::fadeOutSpeed() const
+{
+    return m_fadeOutSpeed;
+}
+
+bool ShowFunction::supportsFades(Function::Type type)
+{
+    // Scripts and nested Shows don't have an overall intensity to control
+    return type != Function::ScriptType && type != Function::ShowType;
 }
 
 void ShowFunction::setColor(QColor color)
@@ -176,6 +214,10 @@ bool ShowFunction::loadXML(QXmlStreamReader &root)
         setStartTime(attrs.value(KXMLShowFunctionStartTime).toString().toUInt());
     if (attrs.hasAttribute(KXMLShowFunctionDuration))
         setDuration(attrs.value(KXMLShowFunctionDuration).toString().toUInt());
+    if (attrs.hasAttribute(KXMLShowFunctionFadeIn))
+        setFadeInSpeed(attrs.value(KXMLShowFunctionFadeIn).toString().toUInt());
+    if (attrs.hasAttribute(KXMLShowFunctionFadeOut))
+        setFadeOutSpeed(attrs.value(KXMLShowFunctionFadeOut).toString().toUInt());
     if (attrs.hasAttribute(KXMLShowFunctionColor))
         setColor(QColor(attrs.value(KXMLShowFunctionColor).toString()));
     if (attrs.hasAttribute(KXMLShowFunctionLocked))
@@ -203,6 +245,10 @@ bool ShowFunction::saveXML(QXmlStreamWriter *doc, quint32 trackId) const
     doc->writeAttribute(KXMLShowFunctionStartTime, QString::number(startTime()));
     if (m_duration)
         doc->writeAttribute(KXMLShowFunctionDuration, QString::number(m_duration));
+    if (m_fadeInSpeed != Function::defaultSpeed())
+        doc->writeAttribute(KXMLShowFunctionFadeIn, QString::number(m_fadeInSpeed));
+    if (m_fadeOutSpeed != Function::defaultSpeed())
+        doc->writeAttribute(KXMLShowFunctionFadeOut, QString::number(m_fadeOutSpeed));
     if (color().isValid())
         doc->writeAttribute(KXMLShowFunctionColor, color().name());
     if (isLocked())

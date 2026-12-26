@@ -28,6 +28,7 @@
 #include "scenevalue.h"
 #include "treemodel.h"
 
+class ShowFunction;
 class Doc;
 class Function;
 class SceneEditor;
@@ -74,6 +75,8 @@ public:
 
 signals:
     void startupFunctionIDChanged();
+    /** Emitted right before $item is deleted, as its Function is being deleted */
+    void showItemRemoved(ShowFunction *item);
     void itemClicked(int itemType);
 
     /*********************************************************************

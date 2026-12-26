@@ -27,6 +27,7 @@ class Show;
 class Track;
 class Scene;
 class Fixture;
+class ShowFunction;
 
 class ShowRunner_Test final : public QObject
 {
@@ -42,10 +43,28 @@ private slots:
     void sameFunctionOverlappingItems();
     void differentFunctionsConsecutiveItems();
     void beatItemsWhenStartingMidway();
+    void deleteRunningItem();
+    void deletePendingItem();
+    void deleteRunningTrack();
+    void deleteRunningFunction();
+    void deleteFunctionWaitingToStart();
+    void deleteRunningShow();
+    void itemsSaveLoadAndCopy();
+    void sceneItemFades();
+    void chaserItemFades();
+    void fadesOfConsecutiveItems();
+    void trackIntensityAndFades();
+    void ownBPM();
+    void ownBPMSaveLoad();
+    void defaultScene();
+    void defaultSceneSaveLoad();
+    void concurrentEditing();
 
 private:
     Scene *createScene();
     Show *createShow(quint32 fid1, quint32 start1, quint32 fid2, quint32 start2, bool sameTrack);
+    Show *createSingleItemShow(quint32 fid, quint32 duration, ShowFunction **sf);
+    uchar tickAndGetLevel();
     int runningTicks(Show *show, Scene *scene, quint32 from, quint32 to, quint32 until);
 
 private:

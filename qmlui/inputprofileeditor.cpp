@@ -19,6 +19,7 @@
 
 #include <QDebug>
 #include <QtGlobal>
+#include <QQmlEngine>
 
 #include "inputprofileeditor.h"
 #include "qlcinputchannel.h"
@@ -248,11 +249,19 @@ QLCInputChannel *InputProfileEditor::getEditChannel(int channelNumber)
     if (m_profile == nullptr)
         return nullptr;
 
+    // drop the channel of a previous edit, if it has not been saved
+    delete m_editChannel.data();
+
     QLCInputChannel *ich = m_profile->channel(channelNumber);
     if (ich == nullptr)
         m_editChannel = new QLCInputChannel();
     else
         m_editChannel = ich->createCopy();
+
+    // without an owner, the QML garbage collector would delete this
+    // channel at any time, even after adding it to the profile
+    m_editChannel->setParent(this);
+    QQmlEngine::setObjectOwnership(m_editChannel, QQmlEngine::CppOwnership);
 
     return m_editChannel;
 }
@@ -275,7 +284,14 @@ int InputProfileEditor::saveChannel(int originalChannelNumber, int channelNumber
         return -2;
 
     m_profile->removeChannel(originalChannelNumber);
-    m_profile->insertChannel(channelNumber, m_editChannel);
+    // from now on the channel is owned by the profile
+    m_editChannel->setParent(nullptr);
+    if (m_profile->insertChannel(channelNumber, m_editChannel) == false)
+    {
+        delete m_editChannel.data();
+        return -1;
+    }
+    m_editChannel = nullptr;
     setModified();
 
     emit channelsChanged();

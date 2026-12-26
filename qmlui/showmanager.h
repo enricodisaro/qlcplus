@@ -66,6 +66,15 @@ class ShowManager final : public PreviewContext
     Q_PROPERTY(float tickSize READ tickSize NOTIFY tickSizeChanged)
     Q_PROPERTY(int currentTime READ currentTime WRITE setCurrentTime NOTIFY currentTimeChanged)
 
+    /** The BPM number of the current Show. 0 means "use the global one" */
+    Q_PROPERTY(int showBPM READ showBPM WRITE setShowBPM NOTIFY bpmNumberChanged)
+    /** The BPM number to use to display the timeline */
+    Q_PROPERTY(int bpmNumber READ bpmNumber NOTIFY bpmNumberChanged)
+
+    /** The Scene running when no Show is being played. -1 means none */
+    Q_PROPERTY(int defaultSceneID READ defaultSceneID WRITE setDefaultSceneID NOTIFY defaultSceneIDChanged)
+    Q_PROPERTY(QVariantList scenesList READ scenesList NOTIFY scenesListChanged)
+
     Q_PROPERTY(QVariant tracks READ tracks NOTIFY tracksChanged)
     Q_PROPERTY(int selectedTrackId READ selectedTrackId WRITE setSelectedTrackId NOTIFY selectedTrackIdChanged)
     Q_PROPERTY(int selectedItemsCount READ selectedItemsCount NOTIFY selectedItemsCountChanged)
@@ -133,11 +142,28 @@ public:
     /** Flag that indicates if the Show playback is currently paused */
     bool isPaused() const;
 
+    /** Get/Set the BPM number of the current Show (0: use the global one) */
+    int showBPM() const;
+    void setShowBPM(int bpm);
+
+    /** Get the BPM number the current Show is going to be played at */
+    int bpmNumber() const;
+
+    /** Get/Set the ID of the Scene to run when no Show is running (-1: none) */
+    int defaultSceneID() const;
+    void setDefaultSceneID(int id);
+
+    /** Get the list of the Scenes that can be used as default */
+    QVariantList scenesList() const;
+
 signals:
     void currentShowIDChanged(int currentShowID);
     void isEditingChanged();
     void showNameChanged(QString showName);
     void stretchFunctionsChanged(bool stretchFunction);
+    void bpmNumberChanged();
+    void defaultSceneIDChanged();
+    void scenesListChanged();
     void gridEnabledChanged(bool gridEnabled);
     void snapGuideXChanged();
     void isPlayingChanged(bool playing);
@@ -314,6 +340,15 @@ public:
     /** Set the duration of a ShowFunction item (if not overlapping) */
     Q_INVOKABLE bool setShowItemDuration(ShowFunction *sf, int duration);
 
+    /** Tells if the provided item can have its own fade times */
+    Q_INVOKABLE bool itemSupportsFades(ShowFunction *sf) const;
+
+    /** Set the fade in/out time of a ShowFunction item, in the unit of its Function.
+     *  -1 restores the original Function fade. Values are limited
+     *  so that the two fades don't exceed the item duration */
+    Q_INVOKABLE bool setShowItemFadeIn(ShowFunction *sf, int fadeIn);
+    Q_INVOKABLE bool setShowItemFadeOut(ShowFunction *sf, int fadeOut);
+
     /** Insert a time segment in a ShowFunction item, applying type-specific rules */
     Q_INVOKABLE bool insertShowItemTime(ShowFunction *sf, int length);
 
@@ -372,6 +407,11 @@ protected slots:
     void slotTimeChanged(quint32 msec_time);
     void slotShowFinished();
     void slotShowStopped();
+    void slotFunctionRemoved(quint32 id);
+
+public slots:
+    /** Called when an item of any Show is about to be deleted */
+    void slotShowItemRemoved(ShowFunction *sf);
 
 private:
     // Timeline mapping helpers

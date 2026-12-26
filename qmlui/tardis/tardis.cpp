@@ -492,17 +492,20 @@ QByteArray Tardis::actionToByteArray(int code, quint32 objID, QVariant data)
         case ShowManagerDeleteTrack:
         {
             Show *show = qobject_cast<Show *>(m_doc->function(objID));
-            Track *track = show->track(data.toInt());
-            track->saveXML(&xmlWriter);
+            Track *track = show ? show->track(data.toInt()) : nullptr;
+            // keep the items' IDs, as other actions in the history refer to them
+            if (track)
+                track->saveXML(&xmlWriter, true);
         }
         break;
         case ShowManagerAddFunction:
         case ShowManagerDeleteFunction:
         {
             Show *show = qobject_cast<Show *>(m_doc->function(objID));
-            ShowFunction *sf = show->showFunction(data.toUInt());
-            Track *track = show->getTrackFromShowFunctionID(sf->id());
-            sf->saveXML(&xmlWriter, track->id());
+            ShowFunction *sf = show ? show->showFunction(data.toUInt()) : nullptr;
+            Track *track = sf ? show->getTrackFromShowFunctionID(sf->id()) : nullptr;
+            if (track)
+                sf->saveXML(&xmlWriter, track->id());
         }
         break;
         case VCWidgetCreate:
@@ -707,8 +710,14 @@ bool Tardis::processBufferedAction(int action, quint32 objID, QVariant &value)
         case ShowManagerAddTrack:
         {
             Show *show = qobject_cast<Show *>(m_doc->function(objID));
-            Track *track = new Track();
-            track->loadXML(xmlReader);
+            if (show == nullptr)
+                break;
+            Track *track = new Track(Function::invalidId(), show);
+            if (track->loadXML(xmlReader) == false)
+            {
+                delete track;
+                break;
+            }
             show->addTrack(track, track->id());
             // Tracks carry their Show items, so the timeline must be rebuilt
             m_showManager->refreshView();
@@ -718,8 +727,17 @@ bool Tardis::processBufferedAction(int action, quint32 objID, QVariant &value)
         {
             QXmlStreamAttributes attrs = xmlReader.attributes();
             Show *show = qobject_cast<Show *>(m_doc->function(objID));
-            if (attrs.hasAttribute(KXMLQLCTrackID))
-                show->removeTrack(attrs.value(KXMLQLCTrackID).toUInt());
+            Track *track = show && attrs.hasAttribute(KXMLQLCTrackID) ?
+                        show->track(attrs.value(KXMLQLCTrackID).toUInt()) : nullptr;
+            if (track == nullptr)
+                break;
+            // drop every reference to the items before they get destroyed
+            if (show == m_showManager->currentShow())
+            {
+                for (ShowFunction *sf : track->showFunctions())
+                    m_showManager->deleteShowItem(sf);
+            }
+            show->removeTrack(track->id());
             m_showManager->refreshView();
         }
         break;
@@ -727,6 +745,9 @@ bool Tardis::processBufferedAction(int action, quint32 objID, QVariant &value)
         {
             QXmlStreamAttributes attrs = xmlReader.attributes();
             Show *show = qobject_cast<Show *>(m_doc->function(objID));
+            Track *track = show ? show->track(attrs.value(KXMLShowFunctionTrackId).toUInt()) : nullptr;
+            if (track == nullptr)
+                break;
             // restore the original UID, so that a following redo can
             // find this very item again by its ID
             quint32 sfUID = attrs.hasAttribute(KXMLShowFunctionUid) ?
@@ -734,26 +755,28 @@ bool Tardis::processBufferedAction(int action, quint32 objID, QVariant &value)
                         show->getLatestShowFunctionId();
             ShowFunction *sf = new ShowFunction(sfUID);
             sf->loadXML(xmlReader);
-            quint32 trackId = attrs.value(KXMLShowFunctionTrackId).toUInt();
-            Track *track = show->track(trackId);
-            if (track == nullptr)
+            if (track->addShowFunction(sf) == false)
+            {
+                delete sf;
                 break;
-            track->addShowFunction(sf);
-            m_showManager->addShowItem(sf, trackId);
+            }
+            if (show == m_showManager->currentShow())
+                m_showManager->addShowItem(sf, track->id());
         }
         break;
         case ShowManagerDeleteFunction:
         {
             QXmlStreamAttributes attrs = xmlReader.attributes();
             Show *show = qobject_cast<Show *>(m_doc->function(objID));
-            if (attrs.hasAttribute(KXMLShowFunctionUid))
+            if (show != nullptr && attrs.hasAttribute(KXMLShowFunctionUid))
             {
                 quint32 sfUID = attrs.value(KXMLShowFunctionUid).toUInt();
                 Track *track = show->getTrackFromShowFunctionID(sfUID);
                 if (track != nullptr)
                 {
                     ShowFunction *sf = track->showFunction(sfUID);
-                    m_showManager->deleteShowItem(sf);
+                    if (show == m_showManager->currentShow())
+                        m_showManager->deleteShowItem(sf);
                     track->removeShowFunction(sf);
                 }
             }
@@ -1651,6 +1674,38 @@ int Tardis::processAction(TardisAction &action, bool undo)
                     sf->setLocked(value->toBool());
             }
         }
+        break;
+
+        case ShowManagerItemSetFadeIn:
+        case ShowManagerItemSetFadeOut:
+        {
+            Show *show = m_showManager->currentShow();
+            ShowFunction *sf = show ? show->showFunction(action.m_objID) : nullptr;
+            if (sf == nullptr)
+                break;
+
+            if (action.m_action == ShowManagerItemSetFadeIn)
+                sf->setFadeInSpeed(uint(value->toInt()));
+            else
+                sf->setFadeOutSpeed(uint(value->toInt()));
+        }
+        break;
+
+        case ShowManagerSetBPM:
+        {
+            Show *show = qobject_cast<Show *>(m_doc->function(action.m_objID));
+            if (show == nullptr)
+                break;
+
+            if (show == m_showManager->currentShow())
+                m_showManager->setShowBPM(value->toInt());
+            else
+                show->setOwnBPM(value->toInt());
+        }
+        break;
+
+        case ShowManagerSetDefaultScene:
+            m_showManager->setDefaultSceneID(value->toInt());
         break;
 
         case ShowManagerSetTimeDivision:

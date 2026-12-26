@@ -25,13 +25,16 @@
 #include <QList>
 
 #include "showrunner.h"
+#include "qlcmacros.h"
 #include "function.h"
+#include "qlcfile.h"
 #include "show.h"
 #include "doc.h"
 
 #define KXMLQLCShowTimeDivision QStringLiteral("TimeDivision")
 #define KXMLQLCShowTimeType     QStringLiteral("Type")
 #define KXMLQLCShowTimeBPM      QStringLiteral("BPM")
+#define KXMLQLCShowOwnBPM       QStringLiteral("OwnBPM")
 
 /*****************************************************************************
  * Initialization
@@ -40,19 +43,30 @@
 Show::Show(Doc* doc) : Function(doc, Function::ShowType)
     , m_timeDivisionType(Time)
     , m_timeDivisionBPM(120)
+    , m_useOwnBPM(false)
     , m_latestTrackId(0)
     , m_latestShowFunctionID(0)
     , m_runner(NULL)
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+    , m_runnerMutex(QMutex::Recursive)
+#endif
 {
     setName(tr("New Show"));
 
     // Clear attributes here. I want attributes to be mapped
     // exactly like the Show tracks
     unregisterAttribute(tr("Intensity"));
+
+    connect(doc, SIGNAL(functionRemoved(quint32)),
+            this, SLOT(slotFunctionRemoved(quint32)));
 }
 
 Show::~Show()
 {
+    delete m_runner;
+    m_runner = NULL;
+
+    qDeleteAll(m_tracks);
     m_tracks.clear();
 }
 
@@ -108,6 +122,7 @@ bool Show::copyFrom(const Function* function)
 
     m_timeDivisionType = show->m_timeDivisionType;
     m_timeDivisionBPM = show->m_timeDivisionBPM;
+    m_useOwnBPM = show->m_useOwnBPM;
     m_latestTrackId = show->m_latestTrackId;
     m_latestShowFunctionID = show->m_latestShowFunctionID;
 
@@ -117,6 +132,7 @@ bool Show::copyFrom(const Function* function)
         quint32 sceneID = track->getSceneID();
         Track* newTrack = new Track(sceneID, this);
         newTrack->setName(track->name());
+        newTrack->setMute(track->isMute());
         addTrack(newTrack);
 
         // create a copy of each sequence/audio in a track
@@ -134,6 +150,8 @@ bool Show::copyFrom(const Function* function)
                 ShowFunction *showFunc = newTrack->createShowFunction(copy->id());
                 showFunc->setStartTime(sfunc->startTime());
                 showFunc->setDuration(sfunc->duration());
+                showFunc->setFadeInSpeed(sfunc->fadeInSpeed());
+                showFunc->setFadeOutSpeed(sfunc->fadeOutSpeed());
                 showFunc->setColor(sfunc->color());
                 showFunc->setLocked(sfunc->isLocked());
             }
@@ -185,6 +203,31 @@ void Show::setTimeDivisionBPM(int BPM)
     m_timeDivisionBPM = BPM;
 }
 
+int Show::ownBPM() const
+{
+    return m_useOwnBPM ? m_timeDivisionBPM : 0;
+}
+
+void Show::setOwnBPM(int BPM)
+{
+    if (BPM > 0)
+        BPM = CLAMP(BPM, int(MinBPM), int(MaxBPM));
+
+    if (BPM == ownBPM() || BPM < 0)
+        return;
+
+    {
+        QMutexLocker locker(&m_runnerMutex);
+        m_useOwnBPM = BPM != 0;
+        if (m_useOwnBPM)
+            m_timeDivisionBPM = BPM;
+        if (m_runner != NULL)
+            m_runner->setOwnBPM(BPM);
+    }
+
+    emit changed(id());
+}
+
 QString Show::tempoToString(Show::TimeDivision type)
 {
     switch(type)
@@ -226,21 +269,32 @@ bool Show::addTrack(Track *track, quint32 id)
     if (id == Track::invalidId())
         id = createTrackId();
 
-     track->setId(id);
-     track->setShowId(this->id());
-     m_tracks[id] = track;
+    QMutexLocker locker(&m_runnerMutex);
 
-     registerAttribute(QString("%1-%2").arg(track->name()).arg(track->id()));
+    track->setId(id);
+    track->setShowId(this->id());
+    // the Show owns its Tracks
+    if (track->parent() != this)
+        track->setParent(this);
+    m_tracks[id] = track;
 
-     return true;
+    registerAttribute(QString("%1-%2").arg(track->name()).arg(track->id()));
+
+    return true;
 }
 
 bool Show::removeTrack(quint32 id)
 {
     if (m_tracks.contains(id) == true)
     {
+        QMutexLocker locker(&m_runnerMutex);
+
         Track* track = m_tracks.take(id);
         Q_ASSERT(track != NULL);
+
+        // the Track destroys its items, which a running Show can be using
+        foreach (ShowFunction *sf, track->showFunctions())
+            releaseShowFunction(sf);
 
         unregisterAttribute(QString("%1-%2").arg(track->name()).arg(track->id()));
 
@@ -312,6 +366,8 @@ void Show::moveTrack(Track *track, int direction)
     if (swapID == trkID || (direction > 0 && trkID == maxID))
         return;
 
+    QMutexLocker locker(&m_runnerMutex);
+
     swapTrack = m_tracks[swapID];
     m_tracks[swapID] = track;
     m_tracks[trkID] = swapTrack;
@@ -356,6 +412,23 @@ ShowFunction *Show::showFunction(quint32 id) const
     return NULL;
 }
 
+void Show::releaseShowFunction(ShowFunction *function)
+{
+    QMutexLocker locker(&m_runnerMutex);
+    if (m_runner != NULL)
+        m_runner->releaseShowFunction(function);
+}
+
+void Show::lockRunner()
+{
+    m_runnerMutex.lock();
+}
+
+void Show::unlockRunner()
+{
+    m_runnerMutex.unlock();
+}
+
 /*****************************************************************************
  * Load & Save
  *****************************************************************************/
@@ -373,6 +446,8 @@ bool Show::saveXML(QXmlStreamWriter *doc) const
     doc->writeStartElement(KXMLQLCShowTimeDivision);
     doc->writeAttribute(KXMLQLCShowTimeType, tempoToString(m_timeDivisionType));
     doc->writeAttribute(KXMLQLCShowTimeBPM, QString::number(m_timeDivisionBPM));
+    if (m_useOwnBPM)
+        doc->writeAttribute(KXMLQLCShowOwnBPM, KXMLQLCTrue);
     doc->writeEndElement();
 
     foreach (Track *track, m_tracks)
@@ -406,6 +481,10 @@ bool Show::loadXML(QXmlStreamReader &root)
             QString type = root.attributes().value(KXMLQLCShowTimeType).toString();
             int bpm = root.attributes().value(KXMLQLCShowTimeBPM).toString().toInt();
             setTimeDivision(stringToTempo(type), bpm);
+            // projects without this attribute always have a BPM number,
+            // but it has never been chosen by the user
+            m_useOwnBPM = root.attributes().value(KXMLQLCShowOwnBPM).toString() == KXMLQLCTrue &&
+                          bpm >= MinBPM && bpm <= MaxBPM;
             root.skipCurrentElement();
         }
         else if (root.name() == KXMLQLCTrack)
@@ -413,6 +492,8 @@ bool Show::loadXML(QXmlStreamReader &root)
             Track *trk = new Track(Function::invalidId(), this);
             if (trk->loadXML(root) == true)
                 addTrack(trk, trk->id());
+            else
+                delete trk;
         }
         else
         {
@@ -468,6 +549,8 @@ void Show::preRun(MasterTimer* timer)
 {
     Function::preRun(timer);
     m_runningChildren.clear();
+
+    QMutexLocker locker(&m_runnerMutex);
     if (m_runner != NULL)
     {
         m_runner->stop();
@@ -486,6 +569,7 @@ void Show::preRun(MasterTimer* timer)
 
 void Show::setPause(bool enable)
 {
+    QMutexLocker locker(&m_runnerMutex);
     if (m_runner != NULL)
         m_runner->setPause(enable);
     Function::setPause(enable);
@@ -498,16 +582,21 @@ void Show::write(MasterTimer* timer, QList<Universe *> universes)
     if (isPaused())
         return;
 
-    m_runner->write(timer);
+    QMutexLocker locker(&m_runnerMutex);
+    if (m_runner != NULL)
+        m_runner->write(timer);
 }
 
 void Show::postRun(MasterTimer* timer, QList<Universe *> universes)
 {
-    if (m_runner != NULL)
     {
-        m_runner->stop();
-        delete m_runner;
-        m_runner = NULL;
+        QMutexLocker locker(&m_runnerMutex);
+        if (m_runner != NULL)
+        {
+            m_runner->stop();
+            delete m_runner;
+            m_runner = NULL;
+        }
     }
     Function::postRun(timer, universes);
 }
@@ -515,6 +604,13 @@ void Show::postRun(MasterTimer* timer, QList<Universe *> universes)
 void Show::slotChildStopped(quint32 fid)
 {
     Q_UNUSED(fid);
+}
+
+void Show::slotFunctionRemoved(quint32 fid)
+{
+    QMutexLocker locker(&m_runnerMutex);
+    if (m_runner != NULL)
+        m_runner->releaseFunction(fid);
 }
 
 /*****************************************************************************
@@ -525,6 +621,7 @@ int Show::adjustAttribute(qreal fraction, int attributeId)
 {
     int attrIndex = Function::adjustAttribute(fraction, attributeId);
 
+    QMutexLocker locker(&m_runnerMutex);
     if (m_runner != NULL)
     {
         QList<Track*> trkList = m_tracks.values();

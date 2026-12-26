@@ -203,6 +203,11 @@ QList <SceneValue> Scene::values() const
     return m_values.keys();
 }
 
+bool Scene::hasContents() const
+{
+    return m_values.isEmpty() == false || m_palettes.isEmpty() == false;
+}
+
 QList<quint32> Scene::components() const
 {
     QList<quint32> ids;

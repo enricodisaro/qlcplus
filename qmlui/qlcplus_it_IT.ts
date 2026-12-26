@@ -5275,6 +5275,43 @@ trascina una funzione sulla timeline</translation>
         <source>Track %1</source>
         <translation>Traccia %1</translation>
     </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>BPM</source>
+        <translation>BPM</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>BPM of this show. When set, beat 1 is at the beginning of the show.
+Auto: use the global BPM (%1)</source>
+        <translation>BPM di questo show. Se impostati, la battuta 1 coincide con l&apos;inizio dello show.
+Auto: usa i BPM globali (%1)</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>Default scene, active when no show is playing</source>
+        <translation>Scena di default, attiva quando nessuno show è in riproduzione</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>Default scene</source>
+        <translation>Scena di default</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>This scene is always active when no show is playing. It stops when a show starts and comes back when the show ends.</source>
+        <translation>Questa scena è sempre attiva quando nessuno show è in riproduzione. Si interrompe quando uno show inizia e ritorna quando lo show finisce.</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ShowManager.qml"/>
+        <source>None</source>
+        <translation>Nessuna</translation>
+    </message>
 </context>
 <context>
     <name>ShowTypeCard</name>
@@ -6236,6 +6273,11 @@ trascina una funzione sulla timeline</translation>
         <location filename="qml/showmanager/TimingUtils.qml" line="696"/>
         <source> beat</source>
         <translation> battito</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/TimingUtils.qml"/>
+        <source>Fades</source>
+        <translation>Dissolvenze</translation>
     </message>
 </context>
 <context>
@@ -9290,6 +9332,34 @@ sull&apos;oggetto per popolare questa lista</translation>
         <location filename="qml/stagewizard/WizardStep6Summary.qml" line="460"/>
         <source>Everything the wizard creates is fully undoable with Ctrl+Z.</source>
         <translation>Tutto ciò che crea il wizard è completamente annullabile con Ctrl+Z.</translation>
+    </message>
+</context>
+<context>
+    <name>ItemFadesBox</name>
+    <message>
+        <location filename="qml/showmanager/ItemFadesBox.qml"/>
+        <source>Fade in</source>
+        <translation>Fade in</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ItemFadesBox.qml"/>
+        <source>Fade out</source>
+        <translation>Fade out</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ItemFadesBox.qml"/>
+        <source> beat</source>
+        <translation> battute</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ItemFadesBox.qml"/>
+        <source>Use a fade in time for this item only</source>
+        <translation>Usa un tempo di fade in solo per questo elemento</translation>
+    </message>
+    <message>
+        <location filename="qml/showmanager/ItemFadesBox.qml"/>
+        <source>Use a fade out time for this item only</source>
+        <translation>Usa un tempo di fade out solo per questo elemento</translation>
     </message>
 </context>
 </TS>

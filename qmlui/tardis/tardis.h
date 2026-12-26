@@ -214,6 +214,10 @@ public:
         ShowManagerTrackSetMute,
         ShowManagerMoveTrack,
         ShowManagerItemSetLock,
+        ShowManagerItemSetFadeIn,
+        ShowManagerItemSetFadeOut,
+        ShowManagerSetBPM,
+        ShowManagerSetDefaultScene,
 
         /* Simple Desk actions */
         SimpleDeskSetChannel = 0xC000,

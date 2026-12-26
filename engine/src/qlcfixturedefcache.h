@@ -189,6 +189,10 @@ public:
 private:
     QString m_mapAbsolutePath;
     QList <QLCFixtureDef*> m_defs;
+
+    /** Definitions replaced by a newer version. They're kept until clear() is
+     *  called, since the project Fixtures can still be referring to them */
+    QList <QLCFixtureDef*> m_replacedDefs;
 };
 
 /** @} */

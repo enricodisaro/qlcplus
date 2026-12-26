@@ -159,7 +159,7 @@ private:
      * Load & Save
      *********************************************************************/
 public:
-    bool saveXML(QXmlStreamWriter *doc) const;
+    bool saveXML(QXmlStreamWriter *doc, bool saveItemIDs = false) const;
 
     bool loadXML(QXmlStreamReader &root);
 

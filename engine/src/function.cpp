@@ -1224,6 +1224,12 @@ bool Function::startedAsChild() const
     return false;
 }
 
+bool Function::isStartedBy(FunctionParent source) const
+{
+    QMutexLocker sourcesLocker(const_cast<QMutex*>(&m_sourcesMutex));
+    return m_sources.contains(source);
+}
+
 int Function::invalidAttributeId()
 {
     return -1;

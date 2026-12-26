@@ -53,6 +53,8 @@ public:
         AutoVCWidget,
         // A manual VC widget (Button, Slider...)
         ManualVCWidget,
+        // The MasterTimer itself, when it keeps the default Scene running
+        DefaultScene,
         // Override anything (MasterTimer, test facilities...)
         Master = 0xffffffff,
     };

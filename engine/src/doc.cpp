@@ -51,6 +51,7 @@
 #include "show.h"
 #include "doc.h"
 #include "bus.h"
+#include "mastertimer.h"
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
  #include "audiocapture_qt5.h"
@@ -83,6 +84,7 @@ Doc::Doc(QObject* parent, int universes)
     , m_latestPaletteId(0)
     , m_latestFunctionId(0)
     , m_startupFunctionId(Function::invalidId())
+    , m_defaultSceneId(Function::invalidId())
 {
     Bus::init(this);
     resetModified();
@@ -141,6 +143,8 @@ void Doc::clearContents()
 
     destroyAudioCapture();
 
+    setDefaultScene(Function::invalidId());
+
     // Delete all function instances
     QListIterator <quint32> funcit(m_functions.keys());
     while (funcit.hasNext() == true)
@@ -149,6 +153,9 @@ void Doc::clearContents()
         if (func == NULL)
             continue;
         emit functionRemoved(func->id());
+        // m_masterTimer is NULL when called by the destructor
+        if (m_masterTimer != NULL)
+            m_masterTimer->detachFunction(func);
         delete func;
     }
 
@@ -1157,8 +1164,12 @@ bool Doc::addFunction(Function* func, quint32 id)
                 func, SLOT(slotFixtureRemoved(quint32)));
 
         // Place the function in the map and assign it the new ID
-        m_functions[id] = func;
-        func->setID(id);
+        {
+            // the MasterTimer thread looks up Functions by ID
+            QMutexLocker tickLocker(m_masterTimer->tickMutex());
+            m_functions[id] = func;
+            func->setID(id);
+        }
         emit functionAdded(id);
         setModified();
 
@@ -1196,14 +1207,25 @@ bool Doc::deleteFunction(quint32 id)
 {
     if (m_functions.contains(id) == true)
     {
-        Function* func = m_functions.take(id);
+        Function* func = NULL;
+        {
+            // the MasterTimer thread looks up Functions by ID
+            QMutexLocker tickLocker(m_masterTimer->tickMutex());
+            func = m_functions.take(id);
+        }
         Q_ASSERT(func != NULL);
 
         if (m_startupFunctionId == id)
             m_startupFunctionId = Function::invalidId();
+        if (defaultScene() == id)
+            setDefaultScene(Function::invalidId());
 
         emit functionRemoved(id);
         setModified();
+
+        /* The Function can still be running, or waiting to be started: make
+           sure MasterTimer forgets about it before destroying it */
+        m_masterTimer->detachFunction(func);
         delete func;
 
         return true;
@@ -1240,6 +1262,17 @@ void Doc::setStartupFunction(quint32 fid)
 quint32 Doc::startupFunction() const
 {
     return m_startupFunctionId;
+}
+
+void Doc::setDefaultScene(quint32 fid)
+{
+    if (m_defaultSceneId.exchange(fid) != fid)
+        emit defaultSceneChanged(fid);
+}
+
+quint32 Doc::defaultScene() const
+{
+    return m_defaultSceneId;
 }
 
 QList<quint32> Doc::getUsage(quint32 fid)
@@ -1379,6 +1412,14 @@ bool Doc::loadXML(QXmlStreamReader &doc, bool loadIO)
             setStartupFunction(sID);
     }
 
+    if (doc.attributes().hasAttribute(KXMLQLCDefaultScene))
+    {
+        bool ok = false;
+        quint32 sID = doc.attributes().value(KXMLQLCDefaultScene).toString().toUInt(&ok);
+        if (ok)
+            setDefaultScene(sID);
+    }
+
     while (doc.readNextStartElement())
     {
         //qDebug() << "Doc tag:" << doc.name();
@@ -1426,6 +1467,14 @@ bool Doc::loadXML(QXmlStreamReader &doc, bool loadIO)
 
     postLoad();
 
+    // discard a reference to something that is not a Scene (anymore)
+    if (defaultScene() != Function::invalidId() &&
+        qobject_cast<Scene*>(function(defaultScene())) == NULL)
+    {
+        qWarning() << Q_FUNC_INFO << "Default Scene" << defaultScene() << "not found";
+        setDefaultScene(Function::invalidId());
+    }
+
     m_loadStatus = Loaded;
     emit loaded();
 
@@ -1441,6 +1490,9 @@ bool Doc::saveXML(QXmlStreamWriter *doc) const
 
     if (startupFunction() != Function::invalidId())
         doc->writeAttribute(KXMLQLCStartupFunction, QString::number(startupFunction()));
+
+    if (defaultScene() != Function::invalidId())
+        doc->writeAttribute(KXMLQLCDefaultScene, QString::number(defaultScene()));
 
     m_ioMap->saveXML(doc);
 

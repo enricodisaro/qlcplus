@@ -57,6 +57,10 @@ Audio::Audio(Doc* doc)
   , m_doc(doc)
   , m_decoder(NULL)
   , m_audio_out(NULL)
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+  , m_rendererMutex(QMutex::Recursive)
+#endif
+  , m_fadingOut(false)
   , m_audioDevice(QString())
   , m_sourceFileName("")
   , m_audioDuration(0)
@@ -72,13 +76,23 @@ Audio::Audio(Doc* doc)
 
 Audio::~Audio()
 {
-    if (m_audio_out != NULL)
-    {
-        m_audio_out->stop();
-        delete m_audio_out;
-    }
+    destroyRenderer();
     if (m_decoder != NULL)
         delete m_decoder;
+}
+
+void Audio::destroyRenderer()
+{
+    QMutexLocker locker(&m_rendererMutex);
+    if (m_audio_out == NULL)
+        return;
+
+    // Don't use deleteLater() here. The renderer is created by the MasterTimer
+    // thread, which has no event loop, so it would never be deleted
+    m_audio_out->stop();
+    m_audio_out->wait();
+    delete m_audio_out;
+    m_audio_out = NULL;
 }
 
 QIcon Audio::getIcon() const
@@ -217,6 +231,7 @@ int Audio::adjustAttribute(qreal fraction, int attributeId)
 {
     int attrIndex = Function::adjustAttribute(fraction, attributeId);
 
+    QMutexLocker locker(&m_rendererMutex);
     if (m_audio_out != NULL && attrIndex == Intensity)
         m_audio_out->adjustIntensity(m_volume * getAttributeValue(Function::Intensity));
 
@@ -225,12 +240,7 @@ int Audio::adjustAttribute(qreal fraction, int attributeId)
 
 void Audio::slotEndOfStream()
 {
-    if (m_audio_out != NULL)
-    {
-        m_audio_out->stop();
-        m_audio_out->deleteLater();
-        m_audio_out = NULL;
-    }
+    destroyRenderer();
     if (m_decoder != NULL)
         m_decoder->seek(0);
 }
@@ -341,11 +351,10 @@ void Audio::preRun(MasterTimer* timer)
     {
         uint fadeIn = overrideFadeInSpeed() == defaultSpeed() ? fadeInSpeed() : overrideFadeInSpeed();
 
-        if (m_audio_out != NULL && m_audio_out->isRunning())
-        {
-            delete m_audio_out;
-            m_audio_out = NULL;
-        }
+        // this can still be here, if the last playback ended with a fade out
+        QMutexLocker locker(&m_rendererMutex);
+        destroyRenderer();
+        m_fadingOut = false;
 
         m_decoder->seek(elapsed());
         AudioParameters ap = m_decoder->audioParameters();
@@ -380,6 +389,7 @@ void Audio::setPause(bool enable)
 {
     if (isRunning())
     {
+        QMutexLocker locker(&m_rendererMutex);
         if (m_audio_out != NULL)
         {
             if (enable)
@@ -402,14 +412,16 @@ void Audio::write(MasterTimer* timer, QList<Universe *> universes)
 
     incrementElapsed();
 
+    QMutexLocker locker(&m_rendererMutex);
     if (m_audio_out && !m_audio_out->isLooped())
     {
         uint fadeout = overrideFadeOutSpeed() == defaultSpeed() ? fadeOutSpeed() : overrideFadeOutSpeed();
 
-        if (fadeout)
+        // request the fade out only once, otherwise it starts over at every tick
+        if (fadeout && m_fadingOut == false && elapsed() + fadeout >= totalDuration())
         {
-            if (m_audio_out != NULL && totalDuration() - elapsed() <= fadeOutSpeed())
-                m_audio_out->setFadeOut(fadeOutSpeed());
+            m_audio_out->setFadeOut(fadeout);
+            m_fadingOut = true;
         }
         // on the first tick after a (re)start, EOS belongs to the previous playback
         if (m_audio_out->isEos() && elapsed() > MasterTimer::tick())
@@ -433,8 +445,12 @@ void Audio::postRun(MasterTimer* timer, QList<Universe*> universes)
     }
     else
     {
-        if (m_audio_out != NULL)
+        QMutexLocker locker(&m_rendererMutex);
+        if (m_audio_out != NULL && m_fadingOut == false)
+        {
             m_audio_out->setFadeOut(fadeout);
+            m_fadingOut = true;
+        }
     }
 
     Function::postRun(timer, universes);

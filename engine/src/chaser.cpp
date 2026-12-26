@@ -60,6 +60,9 @@ Chaser::Chaser(Doc *doc)
     connect(doc, SIGNAL(functionRemoved(quint32)),
             this, SLOT(slotFunctionRemoved(quint32)));
 
+    connect(this, SIGNAL(changed(quint32)),
+            this, SLOT(slotUpdateRunner()), Qt::DirectConnection);
+
     m_startupAction.m_action = ChaserNoAction;
     m_startupAction.m_masterIntensity = 1.0;
     m_startupAction.m_stepIntensity = 1.0;
@@ -274,6 +277,13 @@ void Chaser::slotFunctionRemoved(quint32 fid)
 
     if (count > 0)
         emit changed(this->id());
+}
+
+void Chaser::slotUpdateRunner()
+{
+    QMutexLocker runnerLocker(&m_runnerMutex);
+    if (m_runner != NULL)
+        m_runner->slotChaserChanged();
 }
 
 /*****************************************************************************
@@ -566,7 +576,7 @@ int Chaser::runningStepsNumber() const
 
 ChaserRunnerStep Chaser::currentRunningStep() const
 {
-    ChaserRunnerStep ret;
+    ChaserRunnerStep ret = ChaserRunnerStep();
     ret.m_function = NULL;
 
     {
@@ -630,6 +640,15 @@ void Chaser::createRunner(quint32 startTime)
     }
     m_runner->moveToThread(QCoreApplication::instance()->thread());
     m_runner->setParent(this);
+    // The runner belongs to the MasterTimer thread, while a Chaser can be edited
+    // by the UI one: updates must go through slotUpdateRunner() to be synchronized
+    disconnect(this, SIGNAL(changed(quint32)), m_runner, SLOT(slotChaserChanged()));
+
+    // Unless a specific action has been requested, start with the current
+    // intensity and not with the one left there by a previous playback
+    if (m_startupAction.m_action == ChaserNoAction)
+        m_startupAction.m_masterIntensity = getAttributeValue(Function::Intensity);
+
     m_runner->setAction(m_startupAction);
     m_startupAction.m_action = ChaserNoAction;
 }

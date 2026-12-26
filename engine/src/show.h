@@ -86,12 +86,23 @@ public:
     int timeDivisionBPM() const;
     void setTimeDivisionBPM(int BPM);
 
+    /** Get/Set the BPM number of the song this Show is made for. When set,
+     *  the running Show drives the beats, with the first one at time 0.
+     *  0 means that the Show follows the global BPM number */
+    int ownBPM() const;
+    void setOwnBPM(int BPM);
+
+    /** Minimum and maximum values accepted by setOwnBPM(), beside 0 */
+    static constexpr int MinBPM = 20;
+    static constexpr int MaxBPM = 300;
+
     static QString tempoToString(Show::TimeDivision type);
     static Show::TimeDivision stringToTempo(const QString& tempo);
 
 private:
     TimeDivision m_timeDivisionType;
     int m_timeDivisionBPM;
+    bool m_useOwnBPM;
 
     /*********************************************************************
      * Tracks
@@ -154,6 +165,15 @@ public:
     /** Get a reference to a ShowFunction from the provided uinique ID */
     ShowFunction *showFunction(quint32 id) const;
 
+    /** Drop any reference to $function held by the runner.
+     *  This must be called before deleting an item */
+    void releaseShowFunction(ShowFunction *function);
+
+    /** Lock/unlock the access to the runner and to the items it uses, as
+     *  they're shared between the UI and the MasterTimer threads */
+    void lockRunner();
+    void unlockRunner();
+
 protected:
     /** Latest assigned unique ShowFunction ID */
     quint32 m_latestShowFunctionID;
@@ -198,12 +218,23 @@ protected slots:
     /** Called whenever one of this function's child functions stops */
     void slotChildStopped(quint32 fid);
 
+    /** Called right before a Function of the project gets deleted */
+    void slotFunctionRemoved(quint32 fid);
+
 signals:
     void timeChanged(quint32);
     void showFinished();
 
 protected:
     ShowRunner *m_runner;
+
+    /** Mutex guarding m_runner, created and destroyed by the MasterTimer thread */
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+    QMutex m_runnerMutex;
+#else
+    QRecursiveMutex m_runnerMutex;
+#endif
+
     /** Number of currently running children */
     QSet <quint32> m_runningChildren;
 

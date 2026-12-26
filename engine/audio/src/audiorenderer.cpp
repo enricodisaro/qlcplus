@@ -97,8 +97,12 @@ void AudioRenderer::setFadeOut(uint fadeTime)
     quint32 sampleRate = m_adec->audioParameters().sampleRate();
     int channels = m_adec->audioParameters().channels();
     qreal stepsCount = (qreal)fadeTime * ((qreal)(sampleRate * channels) / 1000);
+
+    QMutexLocker locker(&m_mutex);
+    // if a fade in is still in progress, start from the level reached so far
+    if (m_fadeStep <= 0)
+        m_currentIntensity = m_intensity;
     m_fadeStep = -(m_intensity / stepsCount);
-    m_currentIntensity = m_intensity;
 
     qDebug() << Q_FUNC_INFO << "stepsCount:" << stepsCount << ", fadeStep:" << m_fadeStep;
 }

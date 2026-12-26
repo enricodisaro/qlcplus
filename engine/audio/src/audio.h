@@ -21,6 +21,7 @@
 #define AUDIO_H
 
 #include <QColor>
+#include <QMutex>
 
 #include "audiorenderer.h"
 #include "audiodecoder.h"
@@ -131,6 +132,18 @@ private:
     AudioDecoder *m_decoder;
     /** output interface to render audio data got from m_decoder */
     AudioRenderer *m_audio_out;
+    /** Mutex guarding m_audio_out, which is created and destroyed by the
+     *  MasterTimer thread, but it is controlled by the UI one too */
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+    QMutex m_rendererMutex;
+#else
+    QRecursiveMutex m_rendererMutex;
+#endif
+    /** Flag raised when a fade out has already been requested to m_audio_out */
+    bool m_fadingOut;
+
+    /** Stop and destroy m_audio_out, if any */
+    void destroyRenderer();
     /** Audio device to use for rendering */
     QString m_audioDevice;
     /** Name of the source audio file */

@@ -63,6 +63,15 @@ ShowManager::ShowManager(QQuickView *view, Doc *doc, QObject *parent)
     connect(m_doc, SIGNAL(functionChanged(quint32)),
             this, SIGNAL(functionChanged(quint32)));
 
+    connect(m_doc, SIGNAL(functionRemoved(quint32)),
+            this, SLOT(slotFunctionRemoved(quint32)));
+
+    connect(m_doc->inputOutputMap(), SIGNAL(bpmNumberChanged(int)), this, SIGNAL(bpmNumberChanged()));
+    connect(m_doc, SIGNAL(defaultSceneChanged(quint32)), this, SIGNAL(defaultSceneIDChanged()));
+    connect(m_doc, SIGNAL(functionAdded(quint32)), this, SIGNAL(scenesListChanged()));
+    connect(m_doc, SIGNAL(functionRemoved(quint32)), this, SIGNAL(scenesListChanged()));
+    connect(m_doc, SIGNAL(functionNameChanged(quint32)), this, SIGNAL(scenesListChanged()));
+
     setContextResource("qrc:/ShowManager.qml");
     setContextTitle(tr("Show Manager"));
 }
@@ -131,6 +140,7 @@ void ShowManager::setCurrentShowID(int currentShowID)
     /* Emit time/beat change in case the new Show differs */
     emit timeDivisionChanged(timeDivision());
     emit beatsDivisionChanged(beatsDivision());
+    emit bpmNumberChanged();
     m_timeScale = 0.0; // force setTimeScale() to recompute and notify
     setTimeScale(timeDivision() == Show::Time ? 5.0 : 1.0);
 
@@ -449,6 +459,9 @@ void ShowManager::setTrackMute(int trackId, bool mute)
 
 void ShowManager::moveTrack(int index, int direction)
 {
+    if (m_currentShow == nullptr)
+        return;
+
     QList<Track*> tracks = m_currentShow->tracks();
 
     if (index < 0 || index >= tracks.count())
@@ -605,7 +618,7 @@ void ShowManager::addItems(QQuickItem *parent, int trackIdx, int startTime, QVar
 
         if (showIsBeats != funcIsBeats)
         {
-            int bpm = m_doc->inputOutputMap()->bpmNumber();
+            int bpm = bpmNumber();
             int beatDuration = bpm > 0 ? (60000 / bpm) : 500;
 
             itemStartTime = showIsBeats
@@ -631,7 +644,7 @@ void ShowManager::addItems(QQuickItem *parent, int trackIdx, int startTime, QVar
 
             if (sourceIsBeats != funcIsBeats)
             {
-                int bpm = m_doc->inputOutputMap()->bpmNumber();
+                int bpm = bpmNumber();
                 int beatDuration = bpm > 0 ? (60000 / bpm) : 500;
 
                 pastedDuration = funcIsBeats
@@ -641,6 +654,13 @@ void ShowManager::addItems(QQuickItem *parent, int trackIdx, int startTime, QVar
 
             showFunc->setDuration(pastedDuration);
             showFunc->setColor(sourceFunc->color());
+
+            // fades are in the unit of the source Function too
+            if (sourceIsBeats == funcIsBeats)
+            {
+                showFunc->setFadeInSpeed(sourceFunc->fadeInSpeed());
+                showFunc->setFadeOutSpeed(sourceFunc->fadeOutSpeed());
+            }
             showFunc->setLocked(sourceFunc->isLocked());
         }
 
@@ -863,7 +883,7 @@ bool ShowManager::moveShowItemToTrack(ShowFunction *sf, int trackIdx)
 
 bool ShowManager::setShowItemStartTime(ShowFunction *sf, int startTime)
 {
-    if (sf == nullptr)
+    if (m_currentShow == nullptr || sf == nullptr)
         return false;
 
     Track *track = m_currentShow->getTrackFromShowFunctionID(sf->id());
@@ -882,7 +902,7 @@ bool ShowManager::setShowItemStartTime(ShowFunction *sf, int startTime)
 
 bool ShowManager::setShowItemDuration(ShowFunction *sf, int duration)
 {
-    if (sf == nullptr)
+    if (m_currentShow == nullptr || sf == nullptr)
         return false;
 
     Track *track = m_currentShow->getTrackFromShowFunctionID(sf->id());
@@ -895,6 +915,58 @@ bool ShowManager::setShowItemDuration(ShowFunction *sf, int duration)
 
     Tardis::instance()->enqueueAction(Tardis::ShowManagerItemSetDuration, sf->id(), sf->duration(), duration);
     sf->setDuration(duration);
+
+    return true;
+}
+
+bool ShowManager::itemSupportsFades(ShowFunction *sf) const
+{
+    Function *func = sf ? m_doc->function(sf->functionID()) : nullptr;
+    return func != nullptr && ShowFunction::supportsFades(func->type());
+}
+
+bool ShowManager::setShowItemFadeIn(ShowFunction *sf, int fadeIn)
+{
+    if (sf == nullptr || sf->isLocked() || itemSupportsFades(sf) == false)
+        return false;
+
+    if (fadeIn >= 0)
+    {
+        int fadeOut = qMax(0, int(sf->fadeOutSpeed()));
+        fadeIn = qBound(0, fadeIn, qMax(0, int(sf->duration(m_doc)) - fadeOut));
+    }
+    else
+        fadeIn = -1;
+
+    if (uint(fadeIn) == sf->fadeInSpeed())
+        return true;
+
+    Tardis::instance()->enqueueAction(Tardis::ShowManagerItemSetFadeIn, sf->id(), int(sf->fadeInSpeed()), fadeIn);
+    sf->setFadeInSpeed(uint(fadeIn));
+    m_doc->setModified();
+
+    return true;
+}
+
+bool ShowManager::setShowItemFadeOut(ShowFunction *sf, int fadeOut)
+{
+    if (sf == nullptr || sf->isLocked() || itemSupportsFades(sf) == false)
+        return false;
+
+    if (fadeOut >= 0)
+    {
+        int fadeIn = qMax(0, int(sf->fadeInSpeed()));
+        fadeOut = qBound(0, fadeOut, qMax(0, int(sf->duration(m_doc)) - fadeIn));
+    }
+    else
+        fadeOut = -1;
+
+    if (uint(fadeOut) == sf->fadeOutSpeed())
+        return true;
+
+    Tardis::instance()->enqueueAction(Tardis::ShowManagerItemSetFadeOut, sf->id(), int(sf->fadeOutSpeed()), fadeOut);
+    sf->setFadeOutSpeed(uint(fadeOut));
+    m_doc->setModified();
 
     return true;
 }
@@ -1428,6 +1500,9 @@ void ShowManager::resetContents()
         emit clipboardItemsCountChanged(0);
     }
 
+    emit showNameChanged(QString());
+    emit showDurationChanged(0);
+    emit bpmNumberChanged();
     emit tracksChanged();
     emit isEditingChanged();
     setPlaybackState(false, false);
@@ -1551,6 +1626,72 @@ void ShowManager::stopShow()
         m_currentTime = 0;
         emit currentTimeChanged(m_currentTime);
     }
+}
+
+int ShowManager::showBPM() const
+{
+    return m_currentShow == nullptr ? 0 : m_currentShow->ownBPM();
+}
+
+void ShowManager::setShowBPM(int bpm)
+{
+    if (m_currentShow == nullptr)
+        return;
+
+    int previous = m_currentShow->ownBPM();
+    m_currentShow->setOwnBPM(bpm);
+
+    if (m_currentShow->ownBPM() != previous)
+    {
+        Tardis::instance()->enqueueAction(Tardis::ShowManagerSetBPM, m_currentShow->id(),
+                                          previous, m_currentShow->ownBPM());
+        m_doc->setModified();
+    }
+
+    // notify in any case, as the requested value might have been adjusted
+    emit bpmNumberChanged();
+}
+
+int ShowManager::bpmNumber() const
+{
+    int bpm = showBPM();
+    return bpm > 0 ? bpm : m_doc->inputOutputMap()->bpmNumber();
+}
+
+int ShowManager::defaultSceneID() const
+{
+    return int(m_doc->defaultScene());
+}
+
+void ShowManager::setDefaultSceneID(int id)
+{
+    if (id == defaultSceneID())
+        return;
+
+    if (id != -1 && qobject_cast<Scene *>(m_doc->function(quint32(id))) == nullptr)
+        return;
+
+    Tardis::instance()->enqueueAction(Tardis::ShowManagerSetDefaultScene, 0, defaultSceneID(), id);
+    m_doc->setDefaultScene(quint32(id));
+    m_doc->setModified();
+}
+
+QVariantList ShowManager::scenesList() const
+{
+    QList<Function *> scenes = m_doc->functionsByType(Function::SceneType);
+    std::sort(scenes.begin(), scenes.end(), [](const Function *a, const Function *b)
+              { return QString::localeAwareCompare(a->name(), b->name()) < 0; });
+
+    QVariantList list;
+    list.append(QVariantMap({{ "mLabel", tr("None") }, { "mValue", -1 }}));
+    for (Function *scene : scenes)
+    {
+        // skip the hidden ones, which are bound to a Sequence
+        if (scene->isVisible())
+            list.append(QVariantMap({{ "mLabel", scene->name() }, { "mValue", int(scene->id()) }}));
+    }
+
+    return list;
 }
 
 bool ShowManager::isPlaying() const
@@ -1743,6 +1884,23 @@ void ShowManager::slotShowStopped()
         return;
 
     setPlaybackState(false, false);
+}
+
+void ShowManager::slotFunctionRemoved(quint32 id)
+{
+    // the Show being edited is about to be deleted
+    if (m_currentShow != nullptr && m_currentShow->id() == id)
+    {
+        resetContents();
+        emit currentShowIDChanged(Function::invalidId());
+    }
+}
+
+void ShowManager::slotShowItemRemoved(ShowFunction *sf)
+{
+    // item IDs are unique only within their own Show
+    if (m_currentShow != nullptr && sf != nullptr && m_currentShow->showFunction(sf->id()) == sf)
+        deleteShowItem(sf);
 }
 
 void ShowManager::setPlaybackState(bool playing, bool paused)

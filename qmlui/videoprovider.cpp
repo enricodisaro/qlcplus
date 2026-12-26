@@ -44,6 +44,8 @@ VideoProvider::VideoProvider(QQuickView *view, Doc *doc, QObject *parent)
 
 VideoProvider::~VideoProvider()
 {
+    shutdown();
+    qDeleteAll(m_videoMap);
     m_videoMap.clear();
 }
 
@@ -159,9 +161,23 @@ VideoContent::VideoContent(Video *video, VideoProvider *parent)
             this, SLOT(slotAttributeChanged(int,qreal)));
 }
 
+VideoContent::~VideoContent()
+{
+    delete m_mediaPlayer.data();
+
+    // the window refers to this object from QML, so it can't outlive it
+    if (m_viewContext && m_viewContext != m_provider->fullscreenContext())
+    {
+        m_viewContext->disconnect(this);
+        m_viewContext->close();
+        if (m_viewContext)
+            m_viewContext->deleteLater();
+    }
+}
+
 quint32 VideoContent::id() const
 {
-    return m_video->id();
+    return m_video ? m_video->id() : Function::invalidId();
 }
 
 void VideoContent::destroyContext()
@@ -170,7 +186,7 @@ void VideoContent::destroyContext()
     QPointer<QQuickView> context = m_viewContext;
     m_viewContext = nullptr;
 
-    if (m_video->fullscreen())
+    if (m_video && m_video->fullscreen())
     {
         m_provider->setFullscreenContext(nullptr);
     }
@@ -324,6 +340,8 @@ void VideoContent::slotDetectResolution()
     }
     else
     {
+        // drop the player of a previous source still being probed
+        delete m_mediaPlayer.data();
         m_mediaPlayer = new QMediaPlayer();
 
         connect(m_mediaPlayer, SIGNAL(durationChanged(qint64)),
@@ -439,11 +457,15 @@ void VideoContent::slotAttributeChanged(int attrIndex, qreal value)
 
 void VideoContent::slotDurationChanged(qint64 duration)
 {
-    m_video->setTotalDuration(duration);
+    if (m_video)
+        m_video->setTotalDuration(duration);
 }
 
 void VideoContent::slotMetaDataChanged()
 {
+    if (m_mediaPlayer == nullptr)
+        return;
+
     QMediaMetaData md = m_mediaPlayer->metaData();
     foreach (QMediaMetaData::Key k, md.keys())
     {
@@ -455,6 +477,7 @@ void VideoContent::slotMetaDataChanged()
                        this, SLOT(slotMetaDataChanged()));
             m_mediaPlayer->deleteLater();
             m_mediaPlayer = nullptr;
+            break;
         }
     }
 }

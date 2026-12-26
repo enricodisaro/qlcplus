@@ -105,6 +105,22 @@ public:
     /** Fade all functions for a given time and then stop them all */
     void fadeAndStopAll(int timeout);
 
+    /**
+     * Drop every reference to the given $function, so that it can be
+     * safely deleted. If the Function is running, it is stopped first.
+     * When this method returns, the MasterTimer thread is guaranteed not
+     * to be using the Function anymore.
+     */
+    void detachFunction(Function* function);
+
+    /** Return the mutex held by the MasterTimer thread for a whole tick.
+     *  Lock it to add/remove objects the timer thread looks up by ID */
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+    QMutex *tickMutex();
+#else
+    QRecursiveMutex *tickMutex();
+#endif
+
     /** Get the number of currently running functions */
     int runningFunctions() const;
 
@@ -122,6 +138,10 @@ private:
     /** Execute one timer tick for each registered Function */
     void timerTickFunctions(QList<Universe *> universes);
 
+    /** Start or stop the Doc default Scene, depending on
+     *  the presence of at least one running Show */
+    void updateDefaultScene();
+
 private:
     /** List of currently running functions */
     QList <Function*> m_functionList;
@@ -130,8 +150,21 @@ private:
     /** Mutex that guards access to m_startQueue */
     QMutex m_functionListMutex;
 
+    /** Mutex held by the timer thread for a whole tick */
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+    QMutex m_tickMutex;
+#else
+    QRecursiveMutex m_tickMutex;
+#endif
+
     /** Flag for stopping all functions */
     std::atomic<bool> m_stopAllFunctions;
+
+    /** Flag raised while the MasterTimer is being stopped */
+    std::atomic<bool> m_stopping;
+
+    /** ID of the default Scene currently kept running by MasterTimer */
+    quint32 m_activeDefaultScene;
 
     /*************************************************************************
      * DMX Sources
@@ -195,6 +228,18 @@ public:
      *  otherwise informs MasterTimer about how many $bpm have been detected by an external generator */
     void requestBpmNumber(int bpm);
 
+    /** Let $owner (e.g. a running Show with its own BPM number) take control
+     *  of the beats generation, with the given $bpm number and with the beats
+     *  aligned to a timeline which is currently at $position milliseconds
+     *  and has the beat 0 at time 0.
+     *  The beat source type and BPM number set so far, or set in the meantime,
+     *  are restored when the last owner calls releaseBeats().
+     *  This must be called from the MasterTimer thread */
+    void syncBeats(const void *owner, int bpm, quint32 position);
+
+    /** Give back the control of the beats taken with syncBeats() */
+    void releaseBeats(const void *owner);
+
     /** Get the current number of BPM under MasterTimer control */
     int bpmNumber() const;
 
@@ -241,8 +286,16 @@ private:
     bool m_beatRequested;
     /** The reference of a platform dependent timer to measure precise elapsed time */
     QElapsedTimer m_beatTimer;
-    /** Time offset in milliseconds when the last beat occurred */
-    int m_lastBeatOffset;
+    /** Time offset in nanoseconds when the last beat occurred */
+    qint64 m_lastBeatOffset;
+
+    /** The objects controlling the beats generation. See syncBeats() */
+    QList<const void *> m_beatOwners;
+    /** Beat source type and BPM number to restore when the last owner leaves */
+    BeatsSourceType m_savedBeatSourceType;
+    int m_savedBPM;
+    /** Mutex that guards the beats generation settings */
+    mutable QMutex m_beatMutex;
 };
 
 /** @} */

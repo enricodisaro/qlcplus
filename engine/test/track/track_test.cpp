@@ -91,6 +91,7 @@ void Track_Test::showFunctions()
 
     QVERIFY(t.removeShowFunction(nullptr) == false);
     QVERIFY(t.removeShowFunction(m_showFunc, true) == true);
+    m_showFunc = NULL;
     QCOMPARE(t.showFunctions().count(), 1);
 }
 
@@ -197,10 +198,11 @@ void Track_Test::save()
     t.setName("Audio Cue");
     t.setMute(true);
 
-    m_showFunc = new ShowFunction(123, this);
-    m_showFunc->setFunctionID(987);
+    // the Track takes the ownership of its items
+    ShowFunction *sf = new ShowFunction(123);
+    sf->setFunctionID(987);
 
-    t.addShowFunction(m_showFunc);
+    t.addShowFunction(sf);
 
     QBuffer buffer;
     buffer.open(QIODevice::WriteOnly | QIODevice::Text);

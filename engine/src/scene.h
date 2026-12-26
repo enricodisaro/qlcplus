@@ -133,6 +133,9 @@ public:
      */
     QList <SceneValue> values() const;
 
+    /** Return true if this Scene has something to run (values or palettes) */
+    bool hasContents() const;
+
     /** @reimp */
     QList<quint32> components() const override;
 

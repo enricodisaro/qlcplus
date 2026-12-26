@@ -653,6 +653,11 @@ void ChaserRunner::startNewStep(int index, MasterTimer *timer, qreal mIntensity,
              << "fade out" << newStep->m_fadeOut << "intensity" << mIntensity
              << "fadeMode" << fadeControl;
 
+    // Two steps in a row using the same Function: it has just been stopped and it is
+    // going to be restarted, which must not reset the intensity requested here
+    if (func->isRunning() && func->stopped())
+        func->stop(functionParent(), true);
+
     // Set intensity before starting the function. Otherwise the intensity
     // might momentarily jump too high.
     if (func->type() == Function::SceneType)

@@ -64,7 +64,7 @@ Rectangle
         if (showManager.timeDivision === Show.Time)
             return showManager.currentTime
 
-        var bpm = ioManager ? ioManager.bpmNumber : 0
+        var bpm = showManager.bpmNumber
         if (bpm <= 0)
             return 0
         var beatDuration = 60000 / bpm
@@ -541,6 +541,18 @@ Rectangle
                     } // GridLayout
 
                 } // timingArea
+        } // SectionBox
+
+        SectionBox
+        {
+            width: parent.width
+            sectionLabel: qsTr("Fades")
+            sectionContents:
+                ItemFadesBox
+                {
+                    width: panelContainer.width
+                    selectedItems: panelContainer.selectedItems
+                }
         } // SectionBox
 
         SectionBox

@@ -844,6 +844,9 @@ public:
 
     bool startedAsChild() const;
 
+    /** Tells whether $source is among the ones that started this Function */
+    bool isStartedBy(FunctionParent source) const;
+
 private:
     /** Running state flags. The rules are:
      *  - m_stop resets also m_paused

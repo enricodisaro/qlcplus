@@ -39,6 +39,8 @@
 #include "function.h"
 #include "fixture.h"
 
+#include <atomic>
+
 class AudioCapture;
 class ServiceLoader;
 class RGBScriptsCache;
@@ -51,6 +53,7 @@ class MonitorProperties;
 
 #define KXMLQLCEngine QStringLiteral("Engine")
 #define KXMLQLCStartupFunction QStringLiteral("Autostart")
+#define KXMLQLCDefaultScene QStringLiteral("DefaultScene")
 
 class Doc final : public QObject
 {
@@ -578,6 +581,18 @@ public:
     quint32 startupFunction() const;
 
     /**
+     * Set the ID of the default Scene, which is a Scene kept running by
+     * MasterTimer as long as no Show is being played.
+     * Pass Function::invalidId() to disable this functionality.
+     *
+     * @param fid The ID of a Scene
+     */
+    void setDefaultScene(quint32 fid);
+
+    /** Retrieve the ID of the default Scene */
+    quint32 defaultScene() const;
+
+    /**
      * Find the usage of a Function with the specified $fid
      * within Doc
      *
@@ -616,6 +631,9 @@ signals:
     /** Signal that a function has been removed */
     void functionRemoved(quint32 function);
 
+    /** Signal that the default Scene has been changed */
+    void defaultSceneChanged(quint32 function);
+
     /** Signal that a function has been changed */
     void functionChanged(quint32 function);
 
@@ -631,6 +649,10 @@ protected:
 
     /** Startup function ID */
     quint32 m_startupFunctionId;
+
+    /** ID of the Scene to run when no Show is running. This is
+     *  set by the UI and read by the MasterTimer thread */
+    std::atomic<quint32> m_defaultSceneId;
 
     /*********************************************************************
      * Monitor Properties

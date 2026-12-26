@@ -72,6 +72,7 @@ class VideoContent final : public QObject
 
 public:
     explicit VideoContent(Video *video, VideoProvider *parent = nullptr);
+    ~VideoContent();
 
     quint32 id() const;
     Q_INVOKABLE void destroyContext();
@@ -97,9 +98,9 @@ protected:
     /** Reference to the parent video provider */
     VideoProvider *m_provider;
     /** reference to the actual Video Function */
-    Video *m_video;
+    QPointer<Video> m_video;
     /** temporary media player to retrieve the video resolution */
-    QMediaPlayer *m_mediaPlayer;
+    QPointer<QMediaPlayer> m_mediaPlayer;
     /** the video position considering its resolution and the target screen */
     QRect m_geometry;
     /** Quick context for windowed video playback */

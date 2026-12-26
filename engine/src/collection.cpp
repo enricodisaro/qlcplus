@@ -140,6 +140,15 @@ bool Collection::removeFunction(quint32 fid)
     int num = 0;
     {
         QMutexLocker locker(&m_functionListMutex);
+        // while running, there is an intensity override for each Function
+        if (m_intensityOverrideIds.count() == m_functions.count())
+        {
+            for (int i = m_functions.count() - 1; i >= 0; i--)
+            {
+                if (m_functions.at(i) == fid)
+                    m_intensityOverrideIds.removeAt(i);
+            }
+        }
         num = m_functions.removeAll(fid);
     }
 
@@ -293,10 +302,15 @@ void Collection::preRun(MasterTimer *timer)
     {
         QMutexLocker locker(&m_functionListMutex);
         m_runningChildren.clear();
+        m_intensityOverrideIds.clear();
         foreach (quint32 fid, m_functions)
         {
             Function *function = doc->function(fid);
-            Q_ASSERT(function != NULL);
+            if (function == NULL)
+            {
+                m_intensityOverrideIds << Function::invalidAttributeId();
+                continue;
+            }
 
             m_intensityOverrideIds << function->requestAttributeOverride(Function::Intensity, getAttributeValue(Function::Intensity));
 
@@ -327,11 +341,16 @@ void Collection::setPause(bool enable)
 {
     Doc *doc = this->doc();
     Q_ASSERT(doc != NULL);
-    foreach (quint32 fid, m_runningChildren)
+    QSet<quint32> children;
+    {
+        QMutexLocker locker(&m_functionListMutex);
+        children = m_runningChildren;
+    }
+    foreach (quint32 fid, children)
     {
         Function *function = doc->function(fid);
-        Q_ASSERT(function != NULL);
-        function->setPause(enable);
+        if (function != NULL)
+            function->setPause(enable);
     }
     Function::setPause(enable);
 }
@@ -357,7 +376,8 @@ void Collection::write(MasterTimer *timer, QList<Universe *> universes)
         foreach (quint32 fid, m_runningChildren)
         {
             Function *function = doc->function(fid);
-            Q_ASSERT(function != NULL);
+            if (function == NULL)
+                continue;
 
             // First tick may correspond to this collection starting the function
             // Now that first tick is over, stop listening to running signal
@@ -390,8 +410,8 @@ void Collection::postRun(MasterTimer* timer, QList<Universe *> universes)
         while (it.hasNext() == true)
         {
             Function* function = doc->function(it.next());
-            Q_ASSERT(function != NULL);
-            function->stop(functionParent());
+            if (function != NULL)
+                function->stop(functionParent());
         }
 
         m_runningChildren.clear();
@@ -399,7 +419,8 @@ void Collection::postRun(MasterTimer* timer, QList<Universe *> universes)
         for (int i = 0; i < m_functions.count(); i++)
         {
             Function* function = doc->function(m_functions.at(i));
-            Q_ASSERT(function != NULL);
+            if (function == NULL)
+                continue;
 
             disconnect(function, SIGNAL(stopped(quint32)),
                     this, SLOT(slotChildStopped(quint32)));
@@ -442,8 +463,9 @@ int Collection::adjustAttribute(qreal fraction, int attributeId)
         for (int i = 0; i < m_functions.count(); i++)
         {
             Function* function = document->function(m_functions.at(i));
-            Q_ASSERT(function != NULL);
-            function->adjustAttribute(getAttributeValue(Function::Intensity), m_intensityOverrideIds.at(i));
+            // a Function added while running doesn't have an override
+            if (function != NULL && i < m_intensityOverrideIds.count())
+                function->adjustAttribute(getAttributeValue(Function::Intensity), m_intensityOverrideIds.at(i));
         }
     }
 
@@ -462,7 +484,8 @@ void Collection::setBlendMode(Universe::BlendMode mode)
         for (int i = 0; i < m_functions.count(); i++)
         {
             Function* function = doc()->function(m_functions.at(i));
-            Q_ASSERT(function != NULL);
+            if (function == NULL)
+                continue;
             function->setBlendMode(mode);
         }
     }

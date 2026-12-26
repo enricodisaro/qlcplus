@@ -26,8 +26,8 @@
 #include "show.h"
 #include "doc.h"
 #include "inputoutputmap.h"
-
-#define TIMER_INTERVAL 50
+#include "mastertimer.h"
+#include "showfunction.h"
 
 static bool compareShowFunctions(const ShowFunction *sf1, const ShowFunction *sf2)
 {
@@ -48,6 +48,9 @@ ShowRunner::ShowRunner(const Doc* doc, quint32 showID, quint32 startTime)
     , m_syncBeatsTime(0)
     , m_totalRunTime(0)
     , m_totalRunBeats(0)
+    , m_ownBPM(0)
+    , m_beatSyncNeeded(true)
+    , m_lastBeatTime(startTime)
 {
     Q_ASSERT(m_doc != NULL);
     Q_ASSERT(showID != Show::invalidId());
@@ -65,7 +68,12 @@ ShowRunner::ShowRunner(const Doc* doc, quint32 showID, quint32 startTime)
        playback had just begun. This is only a starting estimate: once the
        first real beat lands (see beatSynced in write()), m_elapsedBeats
        keeps advancing in lockstep with the actual beat clock from there */
-    if (startTime > 0)
+    m_ownBPM = m_show->ownBPM();
+    if (m_ownBPM > 0)
+    {
+        m_elapsedBeats = quint32((quint64(startTime) * m_ownBPM) / 60);
+    }
+    else if (startTime > 0)
     {
         int bpm = m_doc->inputOutputMap()->bpmNumber();
         if (bpm > 0)
@@ -132,6 +140,7 @@ ShowRunner::ShowRunner(const Doc* doc, quint32 showID, quint32 startTime)
 
 ShowRunner::~ShowRunner()
 {
+    m_doc->masterTimer()->releaseBeats(this);
 }
 
 void ShowRunner::start()
@@ -141,11 +150,12 @@ void ShowRunner::start()
 
 void ShowRunner::setPause(bool enable)
 {
-    for (int i = 0; i < m_runningQueue.count(); i++)
-    {
-        Function *f = m_runningQueue.at(i).first;
-        f->setPause(enable);
-    }
+    // the beats went on during the pause: align them again
+    if (enable == false)
+        m_beatSyncNeeded = true;
+
+    foreach (const RunningItem &item, m_runningQueue)
+        item.m_function->setPause(enable);
 }
 
 void ShowRunner::stop()
@@ -155,13 +165,10 @@ void ShowRunner::stop()
     m_currentTimeFunctionIndex = 0;
     m_currentBeatFunctionIndex = 0;
 
-    for (int i = 0; i < m_runningQueue.count(); i++)
-    {
-        Function *f = m_runningQueue.at(i).first;
-        f->stop(functionParent());
-    }
+    while (m_runningQueue.isEmpty() == false)
+        stopItem(m_runningQueue.count() - 1);
 
-    m_runningQueue.clear();
+    m_doc->masterTimer()->releaseBeats(this);
     qDebug() << "ShowRunner stopped";
 }
 
@@ -172,38 +179,277 @@ FunctionParent ShowRunner::functionParent() const
 
 bool ShowRunner::isQueued(Function *function) const
 {
-    for (int i = 0; i < m_runningQueue.count(); i++)
+    foreach (const RunningItem &item, m_runningQueue)
     {
-        if (m_runningQueue.at(i).first == function)
+        if (item.m_function == function)
             return true;
     }
 
     return false;
 }
 
+void ShowRunner::setOwnBPM(int bpm)
+{
+    if (bpm == m_ownBPM)
+        return;
+
+    if (bpm == 0)
+    {
+        // keep going from here with the global beats
+        m_elapsedBeats = (m_elapsedBeats / 1000) * 1000;
+        m_lastBeatTime = m_elapsedTime;
+        m_syncElapsedTime = m_elapsedTime;
+        m_syncBeatsTime = m_elapsedTime;
+        beatSynced = true;
+        m_doc->masterTimer()->releaseBeats(this);
+    }
+
+    m_ownBPM = bpm;
+    m_beatSyncNeeded = true;
+}
+
+void ShowRunner::releaseShowFunction(const ShowFunction *sf)
+{
+    for (int i = m_runningQueue.count() - 1; i >= 0; i--)
+    {
+        if (m_runningQueue.at(i).m_item == sf)
+            stopItem(i);
+    }
+
+    for (int i = m_timeFunctions.count() - 1; i >= 0; i--)
+    {
+        if (m_timeFunctions.at(i) != sf)
+            continue;
+        m_timeFunctions.removeAt(i);
+        if (i < m_currentTimeFunctionIndex)
+            m_currentTimeFunctionIndex--;
+    }
+
+    for (int i = m_beatFunctions.count() - 1; i >= 0; i--)
+    {
+        if (m_beatFunctions.at(i) != sf)
+            continue;
+        m_beatFunctions.removeAt(i);
+        if (i < m_currentBeatFunctionIndex)
+            m_currentBeatFunctionIndex--;
+    }
+}
+
+void ShowRunner::releaseFunction(quint32 id)
+{
+    for (int i = m_runningQueue.count() - 1; i >= 0; i--)
+    {
+        if (m_runningQueue.at(i).m_function->id() == id)
+            m_runningQueue.removeAt(i);
+    }
+}
+
+bool ShowRunner::beatsRunning() const
+{
+    return m_ownBPM > 0 || beatSynced;
+}
+
+quint32 ShowRunner::currentPosition(const Function *function) const
+{
+    if (function->tempoType() == Function::Time)
+        return m_elapsedTime;
+
+    // the beats are already calculated from the elapsed time
+    if (m_ownBPM > 0)
+        return m_elapsedBeats;
+
+    // global beats advance one by one: estimate the position in between
+    int beatDuration = qMax(1, m_doc->masterTimer()->beatTimeDuration());
+    return m_elapsedBeats + qMin(quint32(999), ((m_elapsedTime - m_lastBeatTime) * 1000) / beatDuration);
+}
+
+qreal ShowRunner::itemIntensity(const RunningItem &item, quint32 position) const
+{
+    qreal level = 1.0;
+
+    if (item.m_envelope)
+    {
+        if (item.m_fadeIn != Function::defaultSpeed() && item.m_fadeIn > 0 &&
+            position < item.m_startTime + item.m_fadeIn)
+        {
+            level = position <= item.m_startTime ? 0.0 :
+                    qreal(position - item.m_startTime) / qreal(item.m_fadeIn);
+        }
+
+        if (item.m_fadeOut != Function::defaultSpeed() && item.m_fadeOut > 0 &&
+            position + item.m_fadeOut > item.m_endTime)
+        {
+            level = position >= item.m_endTime ? 0.0 :
+                    qMin(level, qreal(item.m_endTime - position) / qreal(item.m_fadeOut));
+        }
+    }
+
+    return level * m_intensityMap.value(item.m_track ? item.m_track->id() : Track::invalidId(), 1.0);
+}
+
+void ShowRunner::updateFades()
+{
+    for (int i = 0; i < m_runningQueue.count(); i++)
+    {
+        RunningItem &item = m_runningQueue[i];
+        if (item.m_envelope == false)
+            continue;
+
+        // items sharing the same Function share the intensity
+        // control too, so the brightest one takes precedence
+        qreal intensity = 0;
+        foreach (const RunningItem &other, m_runningQueue)
+        {
+            if (other.m_function == item.m_function)
+                intensity = qMax(intensity, itemIntensity(other, currentPosition(other.m_function)));
+        }
+
+        if (intensity == item.m_intensity)
+            continue;
+
+        item.m_intensity = intensity;
+        item.m_function->adjustAttribute(intensity, item.m_overrideId);
+    }
+}
+
+void ShowRunner::stopItem(int index)
+{
+    RunningItem item = m_runningQueue.takeAt(index);
+    Function *f = item.m_function;
+
+    // another item still needs this Function running
+    if (isQueued(f))
+        return;
+
+    if (item.m_fadeOut != Function::defaultSpeed())
+    {
+        // the envelope is already over: don't add the original fade out to it
+        if (item.m_envelope)
+            f->setOverrideFadeOutSpeed(0);
+        else
+            f->setOverrideFadeOutSpeed(nativeFade(f, item.m_fadeOut));
+    }
+
+    f->stop(functionParent());
+
+    // the Function has been started by something else too, and
+    // it keeps running: give back the control of its intensity
+    if (f->stopped() == false)
+    {
+        f->adjustAttribute(1.0, item.m_overrideId);
+        f->releaseAttributeOverride(item.m_overrideId);
+    }
+}
+
+uint ShowRunner::nativeFade(const Function *function, uint fade) const
+{
+    // Audio and Video fades are always in milliseconds
+    if (fade != Function::defaultSpeed() && function->tempoType() == Function::Beats &&
+        (function->type() == Function::AudioType || function->type() == Function::VideoType))
+            return Function::beatsToTime(fade, m_doc->masterTimer()->beatTimeDuration());
+
+    return fade;
+}
+
 void ShowRunner::startShowFunction(ShowFunction *sf, Function *f, quint32 startTime)
 {
+    RunningItem item;
+    item.m_item = sf;
+    item.m_function = f;
+    item.m_track = NULL;
+    item.m_startTime = sf->startTime();
+    item.m_endTime = sf->startTime() + sf->duration(m_doc);
+    item.m_stopTime = item.m_endTime;
+    item.m_fadeIn = Function::defaultSpeed();
+    item.m_fadeOut = Function::defaultSpeed();
+    item.m_envelope = false;
+    item.m_overrideId = Function::invalidAttributeId();
+    item.m_intensity = 1.0;
+
+    foreach (Track *track, m_show->tracks())
+    {
+        if (track->showFunctions().contains(sf))
+        {
+            item.m_track = track;
+            break;
+        }
+    }
+
+    if (ShowFunction::supportsFades(f->type()))
+    {
+        item.m_fadeIn = sf->fadeInSpeed();
+        item.m_fadeOut = sf->fadeOutSpeed();
+    }
+
+    bool hasFadeIn = item.m_fadeIn != Function::defaultSpeed();
+    bool hasFadeOut = item.m_fadeOut != Function::defaultSpeed();
+    quint32 duration = item.m_endTime - item.m_startTime;
+
+    // fades longer than the item don't make sense
+    if (hasFadeOut)
+        item.m_fadeOut = qMin(item.m_fadeOut, duration);
+    if (hasFadeIn)
+        item.m_fadeIn = qMin(item.m_fadeIn, duration - (hasFadeOut ? item.m_fadeOut : 0));
+
+    uint overrideFadeIn = Function::defaultSpeed();
+    uint overrideFadeOut = Function::defaultSpeed();
+
+    if (hasFadeIn || hasFadeOut)
+    {
+        switch (f->type())
+        {
+            // These know how to fade as a whole. Let them stop earlier,
+            // so that the fade out completes at the end of the item
+            case Function::SceneType:
+            case Function::AudioType:
+            case Function::VideoType:
+                if (hasFadeIn)
+                    overrideFadeIn = nativeFade(f, item.m_fadeIn > startTime ? item.m_fadeIn - startTime : 0);
+                if (hasFadeOut)
+                {
+                    overrideFadeOut = nativeFade(f, item.m_fadeOut);
+                    item.m_stopTime = item.m_endTime - item.m_fadeOut;
+                }
+            break;
+
+            // The speeds of all the others are about their steps, or
+            // about the Functions they run: control the intensity instead
+            default:
+                item.m_envelope = true;
+                // an EFX would add its own fade in to the one requested
+                if (hasFadeIn && f->type() == Function::EFXType)
+                    overrideFadeIn = 0;
+            break;
+        }
+    }
+
     // The same Function can be used by more than one item, e.g. on
     // overlapping items on different tracks. A Function can run only once,
     // so if it is already running for another item it just keeps running,
     // and it will be stopped when the last of its items ends
-    if (isQueued(f) == false)
+    bool alreadyQueued = isQueued(f);
+    foreach (const RunningItem &other, m_runningQueue)
     {
-        foreach (Track *track, m_show->tracks())
-        {
-            if (track->showFunctions().contains(sf))
-            {
-                int intOverrideId = f->requestAttributeOverride(Function::Intensity, m_intensityMap[track->id()]);
-                //f->adjustAttribute(m_intensityMap[track->id()], Function::Intensity);
-                sf->setIntensityOverrideId(intOverrideId);
-                break;
-            }
-        }
-
-        f->start(m_doc->masterTimer(), functionParent(), startTime);
+        if (other.m_function == f)
+            item.m_overrideId = other.m_overrideId;
     }
 
-    m_runningQueue.append(QPair<Function *, quint32>(f, sf->startTime() + sf->duration(m_doc)));
+    if (alreadyQueued == false)
+    {
+        // The Function has been stopped during this very tick by an item
+        // which ends right here. It's going to be restarted by MasterTimer, which
+        // must not reset the intensity requested below
+        if (f->isRunning() && f->stopped())
+            f->stop(functionParent(), true);
+
+        item.m_intensity = itemIntensity(item, item.m_startTime + startTime);
+        item.m_overrideId = f->requestAttributeOverride(Function::Intensity, item.m_intensity);
+
+        f->start(m_doc->masterTimer(), functionParent(), startTime, overrideFadeIn, overrideFadeOut);
+    }
+
+    sf->setIntensityOverrideId(item.m_overrideId);
+    m_runningQueue.append(item);
 }
 
 void ShowRunner::write(MasterTimer *timer)
@@ -217,8 +463,21 @@ void ShowRunner::write(MasterTimer *timer)
     // division: it only needs to run when this Show actually has beat-based
     // Functions to drive, and it must never block m_timeFunctions/m_elapsedTime
     // from progressing while waiting for the first beat to land.
-    if (m_beatFunctions.isEmpty() == false && timer->isBeat())
+    if (m_ownBPM > 0)
     {
+        // This Show has its own BPM number, so its timeline is what drives
+        // the beats and not the opposite: the position in beats comes from
+        // the elapsed time, and beat 0 happens at time 0 with no wait
+        m_elapsedBeats = quint32((quint64(m_elapsedTime) * m_ownBPM) / 60);
+
+        if (m_beatSyncNeeded)
+            timer->syncBeats(this, m_ownBPM, m_elapsedTime);
+        m_beatSyncNeeded = false;
+    }
+    else if (m_beatFunctions.isEmpty() == false && timer->isBeat())
+    {
+        m_lastBeatTime = m_elapsedTime;
+
         if (beatSynced == false)
         {
             beatSynced = true;
@@ -243,19 +502,18 @@ void ShowRunner::write(MasterTimer *timer)
     // 2- to avoid messing up with indices when an entry is removed
     for (int i = m_runningQueue.count() - 1; i >= 0; i--)
     {
-        Function *func = m_runningQueue.at(i).first;
-        quint32 stopTime = m_runningQueue.at(i).second;
-        quint32 currTime = func->tempoType() == Function::Time ? m_elapsedTime : m_elapsedBeats;
-
-        // if we passed the function stop time
-        if (currTime >= stopTime)
+        const RunningItem &item = m_runningQueue.at(i);
+        quint32 currTime = m_elapsedTime;
+        if (item.m_function->tempoType() != Function::Time)
         {
-            // remove it from the running queue
-            m_runningQueue.removeAt(i);
-            // and stop it, unless another item still needs it running
-            if (isQueued(func) == false)
-                func->stop(functionParent());
+            // a fade out can begin between two beats
+            currTime = item.m_stopTime < item.m_endTime ? currentPosition(item.m_function) : m_elapsedBeats;
         }
+
+        // if we passed the function stop time, stop it and
+        // remove it from the running queue
+        if (currTime >= item.m_stopTime)
+            stopItem(i);
     }
 
     // Phase 2. Check all the Functions that need to be started
@@ -282,7 +540,11 @@ void ShowRunner::write(MasterTimer *timer)
         // this should happen only when a Show is not started from 0
         if (m_elapsedTime > funcStartTime)
         {
+            // a start time is not necessarily a multiple of the timer tick:
+            // don't treat such a small delay as a start from the middle
             functionTimeOffset = m_elapsedTime - funcStartTime;
+            if (functionTimeOffset < MasterTimer::tick())
+                functionTimeOffset = 0;
             funcStartTime = m_elapsedTime;
         }
         if (m_elapsedTime >= funcStartTime)
@@ -299,7 +561,7 @@ void ShowRunner::write(MasterTimer *timer)
     // check if there are beat-based functions to start
     // (wait for the first real beat to land before considering any of
     // them, so m_elapsedBeats == 0 is not mistaken for "beat zero happened")
-    while (startFunctionsDone == false && beatSynced)
+    while (startFunctionsDone == false && beatsRunning())
     {
         if (m_currentBeatFunctionIndex == m_beatFunctions.count())
             break;
@@ -318,6 +580,8 @@ void ShowRunner::write(MasterTimer *timer)
         if (m_elapsedBeats > funcStartTime)
         {
             functionTimeOffset = m_elapsedBeats - funcStartTime;
+            if (m_ownBPM > 0 && functionTimeOffset <= (MasterTimer::tick() * m_ownBPM) / 60)
+                functionTimeOffset = 0;
             funcStartTime = m_elapsedBeats;
         }
         if (m_elapsedBeats >= funcStartTime)
@@ -329,6 +593,8 @@ void ShowRunner::write(MasterTimer *timer)
             startFunctionsDone = true;
     }
 
+    updateFades();
+
     // Phase 3. Check if this is the end of the Show. A Show can mix
     // time-based and beat-based tracks, so it is only really over once
     // both the time-based and the beat-based timelines have completed.
@@ -336,7 +602,7 @@ void ShowRunner::write(MasterTimer *timer)
     // yet, the beat timeline hasn't even started, so it can't be "done".
     bool timeDone = m_elapsedTime >= m_totalRunTime;
     bool beatsDone = m_beatFunctions.isEmpty() ||
-                      (beatSynced && m_elapsedBeats >= m_totalRunBeats);
+                      (beatsRunning() && m_elapsedBeats >= m_totalRunBeats);
 
     if (timeDone && beatsDone)
     {
@@ -364,7 +630,7 @@ void ShowRunner::write(MasterTimer *timer)
     // every tick (unlike reporting m_elapsedBeats directly, which only
     // moves in whole-beat jumps), while staying exactly beat-aligned at
     // the sync instant itself.
-    if (m_show->timeDivisionType() == Show::Time)
+    if (m_show->timeDivisionType() == Show::Time || m_ownBPM > 0)
     {
         emit timeChanged(m_elapsedTime);
     }
@@ -386,18 +652,13 @@ void ShowRunner::adjustIntensity(qreal fraction, const Track *track)
     qDebug() << Q_FUNC_INFO << "Track ID: " << track->id() << ", val:" << fraction;
     m_intensityMap[track->id()] = fraction;
 
-    foreach (ShowFunction *sf, track->showFunctions())
+    for (int i = 0; i < m_runningQueue.count(); i++)
     {
-        Function *f = m_doc->function(sf->functionID());
-        if (f == NULL)
+        RunningItem &item = m_runningQueue[i];
+        if (item.m_track != track)
             continue;
 
-        for (int i = 0; i < m_runningQueue.count(); i++)
-        {
-            Function *rf = m_runningQueue.at(i).first;
-            if (f == rf)
-                f->adjustAttribute(fraction, sf->intensityOverrideId());
-        }
+        item.m_intensity = itemIntensity(item, currentPosition(item.m_function));
+        item.m_function->adjustAttribute(item.m_intensity, item.m_overrideId);
     }
 }
-

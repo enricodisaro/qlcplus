@@ -35,6 +35,7 @@
 #include "dmxsource.h"
 #include "function.h"
 #include "universe.h"
+#include "scene.h"
 #include "doc.h"
 
 #define MASTERTIMER_FREQUENCY "mastertimer/frequency"
@@ -57,7 +58,12 @@ quint64 ticksCount = 0;
 MasterTimer::MasterTimer(Doc* doc)
     : QObject(doc)
     , d_ptr(new MasterTimerPrivate(this))
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+    , m_tickMutex(QMutex::Recursive)
+#endif
     , m_stopAllFunctions(false)
+    , m_stopping(false)
+    , m_activeDefaultScene(Function::invalidId())
 #if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
     , m_dmxSourceListMutex(QMutex::Recursive)
 #endif
@@ -66,6 +72,8 @@ MasterTimer::MasterTimer(Doc* doc)
     , m_beatTimeDuration(500)
     , m_beatRequested(false)
     , m_lastBeatOffset(0)
+    , m_savedBeatSourceType(None)
+    , m_savedBPM(120)
 {
     Q_ASSERT(doc != NULL);
     Q_ASSERT(d_ptr != NULL);
@@ -96,6 +104,7 @@ void MasterTimer::start()
 void MasterTimer::stop()
 {
     Q_ASSERT(d_ptr != NULL);
+    m_stopping = true;
     stopAllFunctions();
     d_ptr->stop();
 
@@ -105,12 +114,18 @@ void MasterTimer::stop()
     QMutexLocker locker(&m_functionListMutex);
     m_functionList.clear();
     m_startQueue.clear();
+    m_activeDefaultScene = Function::invalidId();
+    m_stopping = false;
 }
 
 void MasterTimer::timerTick()
 {
     Doc *doc = qobject_cast<Doc*> (parent());
     Q_ASSERT(doc != NULL);
+
+    // This also serializes the ticks: on Windows they're fired by a thread pool,
+    // so a new one begins even if the previous one is taking too long
+    QMutexLocker tickLocker(&m_tickMutex);
 
 #ifdef DEBUG_MASTERTIMER
     qDebug() << "[MasterTimer] *********** tick:" << ticksCount++ << "**********";
@@ -120,17 +135,20 @@ void MasterTimer::timerTick()
     {
         case Internal:
         {
-            int elapsedTime = qRound((double)m_beatTimer.nsecsElapsed() / 1000000) + m_lastBeatOffset;
+            // work in nanoseconds, to not accumulate rounding errors: at 128 BPM
+            // a beat lasts 468.75ms, and truncating it drifts by 0.4s in 4 minutes
+            qint64 beatDuration = Q_INT64_C(60000000000) / m_currentBPM;
+            qint64 elapsedTime = m_beatTimer.nsecsElapsed() + m_lastBeatOffset;
             //qDebug() << "Elapsed beat:" << elapsedTime;
-            if (elapsedTime >= m_beatTimeDuration)
+            if (elapsedTime >= beatDuration)
             {
                 // it's time to fire a beat
                 m_beatRequested = true;
 
                 // restart the time for the next beat, starting at a delta
-                // milliseconds, otherwise it will generate an unpleasant drift
-                //qDebug() << "Elapsed:" << elapsedTime << ", delta:" << elapsedTime - m_beatTimeDuration;
-                m_lastBeatOffset = elapsedTime - m_beatTimeDuration;
+                // time, otherwise it will generate an unpleasant drift
+                //qDebug() << "Elapsed:" << elapsedTime << ", delta:" << elapsedTime - beatDuration;
+                m_lastBeatOffset = (elapsedTime - beatDuration) % beatDuration;
                 m_beatTimer.restart();
 
                 // inform the listening classes that a beat is happening
@@ -219,13 +237,121 @@ void MasterTimer::fadeAndStopAll(int timeout)
     stopAllFunctions();
 }
 
+void MasterTimer::detachFunction(Function *function)
+{
+    if (function == NULL)
+        return;
+
+    // wait for the tick in progress, if any, and hold the next one
+    QMutexLocker tickLocker(&m_tickMutex);
+
+    {
+        QMutexLocker locker(&m_functionListMutex);
+        m_startQueue.removeAll(function);
+    }
+
+    if (m_functionList.removeAll(function) > 0)
+    {
+        Doc *doc = qobject_cast<Doc*> (parent());
+        Q_ASSERT(doc != NULL);
+
+        QList<Universe *> universes = doc->inputOutputMap()->claimUniverses();
+        function->stop(FunctionParent::master());
+        function->postRun(this, universes);
+        doc->inputOutputMap()->releaseUniverses();
+
+        emit functionStopped(function->id());
+        emit functionListChanged();
+    }
+
+    if (m_activeDefaultScene == function->id())
+        m_activeDefaultScene = Function::invalidId();
+}
+
+#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
+QMutex *MasterTimer::tickMutex()
+#else
+QRecursiveMutex *MasterTimer::tickMutex()
+#endif
+{
+    return &m_tickMutex;
+}
+
 int MasterTimer::runningFunctions() const
 {
     return m_functionList.size();
 }
 
+void MasterTimer::updateDefaultScene()
+{
+    // leave everything stopped while a global stop is in progress
+    if (m_stopAllFunctions || m_stopping)
+        return;
+
+    Doc *doc = qobject_cast<Doc*> (parent());
+    Q_ASSERT(doc != NULL);
+
+    if (doc->loadStatus() == Doc::Loading)
+        return;
+
+    quint32 sceneID = doc->defaultScene();
+    if (sceneID == Function::invalidId() && m_activeDefaultScene == Function::invalidId())
+        return;
+
+    // A paused Show still counts as a running one
+    bool showRunning = false;
+    foreach (Function *f, m_functionList)
+    {
+        if (f->type() == Function::ShowType && f->stopped() == false)
+        {
+            showRunning = true;
+            break;
+        }
+    }
+
+    if (showRunning == false)
+    {
+        QMutexLocker locker(&m_functionListMutex);
+        foreach (Function *f, m_startQueue)
+        {
+            if (f->type() == Function::ShowType && f->stopped() == false)
+            {
+                showRunning = true;
+                break;
+            }
+        }
+    }
+
+    // Stop the Scene started here, either because a Show has
+    // been started or because another Scene has been chosen
+    if (m_activeDefaultScene != Function::invalidId() &&
+        (showRunning || m_activeDefaultScene != sceneID))
+    {
+        Function *f = doc->function(m_activeDefaultScene);
+        if (f != NULL)
+            f->stop(FunctionParent(FunctionParent::DefaultScene, 0));
+        m_activeDefaultScene = Function::invalidId();
+    }
+
+    if (showRunning || sceneID == Function::invalidId())
+        return;
+
+    Scene *scene = qobject_cast<Scene*> (doc->function(sceneID));
+    // an empty Scene stops by itself right away: don't restart it forever
+    if (scene == NULL || scene->hasContents() == false)
+        return;
+
+    FunctionParent source(FunctionParent::DefaultScene, 0);
+    if (scene->isStartedBy(source) == false)
+        scene->start(this, source);
+
+    m_activeDefaultScene = sceneID;
+}
+
 void MasterTimer::timerTickFunctions(QList<Universe *> universes)
 {
+    updateDefaultScene();
+
     // List of m_functionList indices that should be removed at the end of this
     // function. The functions at the indices have been stopped.
     QList<int> removeList;
@@ -282,6 +408,11 @@ void MasterTimer::timerTickFunctions(QList<Universe *> universes)
 
         firstIteration = false;
     }
+
+    // a Show could have ended right now: bring back the default
+    // Scene during this very tick, without leaving any gap
+    if (functionListHasChanged)
+        updateDefaultScene();
 
     {
         QMutexLocker locker(&m_functionListMutex);
@@ -360,12 +491,22 @@ void MasterTimer::timerTickDMXSources(QList<Universe *> universes)
 
 void MasterTimer::setBeatSourceType(MasterTimer::BeatsSourceType type)
 {
+    QMutexLocker locker(&m_beatMutex);
+
+    // a running Show is controlling the beats: apply this when it's done
+    if (m_beatOwners.isEmpty() == false)
+    {
+        m_savedBeatSourceType = type;
+        return;
+    }
+
     if (type == m_beatSourceType)
         return;
 
     // alright, this causes a time drift of maximum 1ms per beat
     // but at the moment I am not looking for a better solution
     m_beatTimeDuration = 60000 / m_currentBPM;
+    m_lastBeatOffset = 0;
     m_beatTimer.restart();
 
     m_beatSourceType = type;
@@ -378,14 +519,87 @@ MasterTimer::BeatsSourceType MasterTimer::beatSourceType() const
 
 void MasterTimer::requestBpmNumber(int bpm)
 {
-    if (bpm == m_currentBPM)
+    if (bpm <= 0)
         return;
 
-    m_currentBPM = bpm;
-    m_beatTimeDuration = 60000 / m_currentBPM;
-    m_beatTimer.restart();
+    {
+        QMutexLocker locker(&m_beatMutex);
+
+        // a running Show is controlling the beats: apply this when it's done
+        if (m_beatOwners.isEmpty() == false)
+        {
+            m_savedBPM = bpm;
+            return;
+        }
+
+        if (bpm == m_currentBPM)
+            return;
+
+        m_currentBPM = bpm;
+        m_beatTimeDuration = 60000 / m_currentBPM;
+        m_lastBeatOffset = 0;
+        m_beatTimer.restart();
+    }
 
     emit bpmNumberChanged(bpm);
+}
+
+void MasterTimer::syncBeats(const void *owner, int bpm, quint32 position)
+{
+    if (bpm <= 0)
+        return;
+
+    bool bpmChanged = false;
+    {
+        QMutexLocker locker(&m_beatMutex);
+
+        if (m_beatOwners.isEmpty())
+        {
+            m_savedBeatSourceType = m_beatSourceType;
+            m_savedBPM = m_currentBPM;
+        }
+        if (m_beatOwners.contains(owner) == false)
+            m_beatOwners.append(owner);
+
+        bpmChanged = bpm != m_currentBPM;
+        m_currentBPM = bpm;
+        m_beatTimeDuration = 60000 / bpm;
+        m_beatSourceType = Internal;
+
+        qint64 beatDuration = Q_INT64_C(60000000000) / bpm;
+        m_lastBeatOffset = (qint64(position) * 1000000) % beatDuration;
+        m_beatTimer.restart();
+
+        // the timeline is right on a beat: fire it during this very tick
+        m_beatRequested = m_lastBeatOffset < qint64(tick()) * 1000000;
+    }
+
+    if (bpmChanged)
+        emit bpmNumberChanged(bpm);
+    if (m_beatRequested)
+        emit beat();
+}
+
+void MasterTimer::releaseBeats(const void *owner)
+{
+    int bpm = 0;
+    {
+        QMutexLocker locker(&m_beatMutex);
+
+        if (m_beatOwners.removeAll(owner) == 0 || m_beatOwners.isEmpty() == false)
+            return;
+
+        if (m_savedBPM != m_currentBPM)
+            bpm = m_savedBPM;
+        m_beatSourceType = m_savedBeatSourceType;
+        m_currentBPM = m_savedBPM;
+        m_beatTimeDuration = 60000 / m_currentBPM;
+        m_lastBeatOffset = 0;
+        m_beatTimer.restart();
+    }
+
+    if (bpm)
+        emit bpmNumberChanged(bpm);
 }
 
 int MasterTimer::bpmNumber() const
@@ -400,7 +614,7 @@ int MasterTimer::beatTimeDuration() const
 
 int MasterTimer::timeToNextBeat() const
 {
-    return m_beatTimeDuration - m_beatTimer.elapsed();
+    return m_beatTimeDuration - int((m_beatTimer.nsecsElapsed() + m_lastBeatOffset) / 1000000);
 }
 
 int MasterTimer::nextBeatTimeOffset() const
@@ -428,6 +642,12 @@ bool MasterTimer::isBeat() const
 
 void MasterTimer::requestBeat()
 {
+    QMutexLocker locker(&m_beatMutex);
+
+    // external beats are ignored while a running Show is controlling them
+    if (m_beatOwners.isEmpty() == false)
+        return;
+
     // forceful request of a beat, processed at
     // the next timerTick call
     m_beatRequested = true;

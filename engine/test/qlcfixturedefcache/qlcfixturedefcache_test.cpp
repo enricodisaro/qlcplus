@@ -142,8 +142,12 @@ void QLCFixtureDefCache_Test::reload()
     def->removeChannel(channel);
     QVERIFY(def->channels().count() == 4);
 
-    cache.reloadFixtureDef(def);
-    QVERIFY(def->channels().count() == 5);
+    // the definition gets replaced, but the old one must remain
+    // valid, since there can be Fixtures still using it
+    QVERIFY(cache.reloadFixtureDef(def));
+    QVERIFY(def->channels().count() == 4);
+    QVERIFY(cache.fixtureDef("Botex", "SP-1500") != def);
+    QVERIFY(cache.fixtureDef("Botex", "SP-1500")->channels().count() == 5);
 }
 
 void QLCFixtureDefCache_Test::fixtureDef()

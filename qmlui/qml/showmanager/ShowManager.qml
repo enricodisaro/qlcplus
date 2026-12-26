@@ -74,7 +74,7 @@ Rectangle
         if (showManager.timeDivision === Show.Time)
             return TimeUtils.timeToSize(showManager.currentTime, timeScale, tickSize)
         else
-            return TimeUtils.timeToBeatPosition(showManager.currentTime, tickSize, ioManager.bpmNumber, showManager.beatsDivision)
+            return TimeUtils.timeToBeatPosition(showManager.currentTime, tickSize, showManager.bpmNumber, showManager.beatsDivision)
     }
 
     // jumps xViewOffset forward by a page when the cursor gets within a
@@ -128,7 +128,11 @@ Rectangle
 
             CustomTextEdit
             {
-                width: showMgrContainer.width / 5
+                // shrink when there's not enough room for the whole toolbar
+                Layout.fillWidth: true
+                Layout.minimumWidth: UISettings.bigItemHeight * 0.6
+                Layout.preferredWidth: showMgrContainer.width / 5
+                Layout.maximumWidth: showMgrContainer.width / 5
                 height: parent.height - 10
                 text: showManager.showName
                 enabled: showManager.isEditing
@@ -409,6 +413,147 @@ Rectangle
                 }
             }
 
+            RobotoText
+            {
+                label: qsTr("BPM")
+
+                MouseArea
+                {
+                    id: bpmLabelMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                }
+
+                ToolTip
+                {
+                    visible: bpmLabelMa.containsMouse
+                    delay: 500
+                    text: qsTr("BPM of this show. When set, beat 1 is at the beginning of the show.\n" +
+                               "Auto: use the global BPM (%1)").arg(ioManager.bpmNumber)
+                }
+            }
+
+            // the BPM number of the song this Show is made for
+            CustomSpinBox
+            {
+                id: bpmSpin
+                implicitWidth: UISettings.bigItemHeight * 0.9
+                implicitHeight: parent.height - 6
+                // make the whole area on the left of the arrows editable
+                leftPadding: 2
+                from: 0
+                to: 300
+                enabled: showManager.isEditing
+                value: showManager.showBPM
+
+                textFromValue: function(value) { return value ? value.toString() : qsTr("Auto") }
+                valueFromText: function(text)
+                {
+                    var num = parseInt(text)
+                    return isNaN(num) ? 0 : num
+                }
+
+                onValueModified:
+                {
+                    var newBPM = value
+
+                    // from "Auto", the up arrow starts from the global BPM number
+                    if (newBPM === 1 && showManager.showBPM === 0)
+                        newBPM = ioManager.bpmNumber > 0 ? ioManager.bpmNumber : 120
+                    // there's a gap between "Auto" and the minimum BPM number (20)
+                    else if (newBPM > 0 && newBPM < 20)
+                        newBPM = (showManager.showBPM === 20) ? 0 : 20
+
+                    showManager.showBPM = newBPM
+                    value = Qt.binding(function() { return showManager.showBPM })
+                }
+            }
+
+            IconButton
+            {
+                id: defaultSceneButton
+                width: parent.height - 6
+                height: width
+                faSource: FontAwesome.fa_house
+                faColor: showManager.defaultSceneID === -1 ? UISettings.fgMain : "limegreen"
+                tooltip: qsTr("Default scene, active when no show is playing")
+                onClicked: defaultScenePopup.opened ? defaultScenePopup.close() : defaultScenePopup.open()
+
+                Popup
+                {
+                    id: defaultScenePopup
+                    x: defaultSceneButton.width - width
+                    y: defaultSceneButton.height + 3
+                    width: UISettings.bigItemHeight * 3
+                    padding: 8
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                    background:
+                        Rectangle
+                        {
+                            color: UISettings.bgStrong
+                            border.width: 1
+                            border.color: UISettings.bgLight
+                        }
+
+                    contentItem:
+                        ColumnLayout
+                        {
+                            spacing: 6
+
+                            RobotoText
+                            {
+                                Layout.fillWidth: true
+                                label: qsTr("Default scene")
+                                fontBold: true
+                            }
+
+                            RobotoText
+                            {
+                                Layout.fillWidth: true
+                                height: UISettings.textSizeDefault * 3.5
+                                label: qsTr("This scene is always active when no show is playing. " +
+                                            "It stops when a show starts and comes back when the show ends.")
+                                fontSize: UISettings.textSizeDefault * 0.8
+                                wrapText: true
+                            }
+
+                            CustomComboBox
+                            {
+                                id: defaultSceneCombo
+                                Layout.fillWidth: true
+                                implicitHeight: UISettings.listItemHeight
+
+                                // changing the model resets the combo box to its first entry,
+                                // which must not be mistaken for a choice of the user
+                                property bool isLoading: false
+
+                                function reload()
+                                {
+                                    isLoading = true
+                                    model = showManager.scenesList
+                                    currValue = showManager.defaultSceneID
+                                    isLoading = false
+                                }
+
+                                Component.onCompleted: reload()
+                                onValueChanged: (value) =>
+                                {
+                                    if (!isLoading)
+                                        showManager.defaultSceneID = value
+                                }
+
+                                Connections
+                                {
+                                    target: showManager
+                                    function onDefaultSceneIDChanged() { defaultSceneCombo.reload() }
+                                    function onScenesListChanged() { defaultSceneCombo.reload() }
+                                }
+                            }
+                        }
+                }
+            }
+
             ZoomItem
             {
                 id: zoomItem
@@ -557,7 +702,7 @@ Rectangle
                 if (timeDivision === Show.Time)
                     showManager.currentTime = TimeUtils.posToMs(mouseX, timeScale, tickSize)
                 else
-                    showManager.currentTime = TimeUtils.posToBeatMs(mouseX, tickSize, ioManager.bpmNumber, showManager.beatsDivision)
+                    showManager.currentTime = TimeUtils.posToBeatMs(mouseX, tickSize, showManager.bpmNumber, showManager.beatsDivision)
                 showManager.resetItemsSelection()
             }
         }
@@ -657,7 +802,7 @@ Rectangle
                     var mouseX = point.position.x
                     var viewX = mouseX - xViewOffset
                     var mouseTime = isTime ? TimeUtils.posToMs(mouseX, timeScale, tickSize)
-                                           : TimeUtils.posToBeatMs(mouseX, tickSize, ioManager.bpmNumber, showManager.beatsDivision)
+                                           : TimeUtils.posToBeatMs(mouseX, tickSize, showManager.bpmNumber, showManager.beatsDivision)
 
                     if (event.angleDelta.y > 0)
                         zoomItem.zoomInClicked()
@@ -665,7 +810,7 @@ Rectangle
                         zoomItem.zoomOutClicked()
 
                     var newX = isTime ? TimeUtils.timeToSize(mouseTime, timeScale, tickSize)
-                                      : TimeUtils.timeToBeatPosition(mouseTime, tickSize, ioManager.bpmNumber, showManager.beatsDivision)
+                                      : TimeUtils.timeToBeatPosition(mouseTime, tickSize, showManager.bpmNumber, showManager.beatsDivision)
                     xViewOffset = Math.max(0, newX - viewX)
                 }
             }
@@ -675,7 +820,10 @@ Rectangle
                 anchors.fill: parent
                 onClicked: (mouse) =>
                 {
-                    showManager.currentTime = TimeUtils.posToMs(mouse.x, timeScale, tickSize)
+                    if (showManager.timeDivision === Show.Time)
+                        showManager.currentTime = TimeUtils.posToMs(mouse.x, timeScale, tickSize)
+                    else
+                        showManager.currentTime = TimeUtils.posToBeatMs(mouse.x, tickSize, showManager.bpmNumber, showManager.beatsDivision)
                     showManager.resetItemsSelection()
                 }
             }

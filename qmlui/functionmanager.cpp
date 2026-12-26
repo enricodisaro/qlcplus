@@ -873,10 +873,17 @@ void FunctionManager::deleteFunction(quint32 fid)
             QMetaObject::invokeMethod(rightPanel, "closeEditor");
     }
 
+    TardisGroup undoStep;
+
+    // a default Scene would be started again right after being stopped
+    if (m_doc->defaultScene() == fid)
+    {
+        Tardis::instance()->enqueueAction(Tardis::ShowManagerSetDefaultScene, 0, int(fid), -1);
+        m_doc->setDefaultScene(Function::invalidId());
+    }
+
     if (f->isRunning())
         f->stopAndWait();
-
-    TardisGroup undoStep;
 
     /* Record the removal of every reference before the deletion itself,
      * so that undo recreates the Function first and restores them then */
@@ -933,6 +940,27 @@ void FunctionManager::removeFunctionReferences(quint32 fid)
                                       QVariant::fromValue(UIntPair(fid, index)),
                                       QVariant::fromValue(UIntPair(fid, index)));
                 collection->removeFunction(fid);
+            }
+        }
+        else if (function->type() == Function::ShowType)
+        {
+            Show *show = qobject_cast<Show *>(function);
+
+            // an item left without its Function would be invisible, but it could
+            // later play a new Function which gets the same ID
+            for (Track *track : show->tracks())
+            {
+                for (ShowFunction *sf : track->showFunctions())
+                {
+                    if (sf->functionID() != fid)
+                        continue;
+
+                    tardis->enqueueAction(Tardis::ShowManagerDeleteFunction, show->id(),
+                                          tardis->actionToByteArray(Tardis::ShowManagerDeleteFunction, show->id(), sf->id()),
+                                          QVariant());
+                    emit showItemRemoved(sf);
+                    track->removeShowFunction(sf);
+                }
             }
         }
     }

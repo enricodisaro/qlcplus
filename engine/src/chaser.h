@@ -155,6 +155,9 @@ public slots:
      */
     void slotFunctionRemoved(quint32 fid);
 
+    /** Forward a change of this Chaser to the runner, if it is running */
+    void slotUpdateRunner();
+
 signals:
     void stepChanged(int index);
     void stepsListChanged(quint32 fid);

@@ -76,6 +76,11 @@ public:
 
 private:
     QAudioSink *m_audioSink;
+    /** Guards m_audioSink, which is owned by the renderer thread,
+     *  when it is accessed from other threads to pause the playback */
+    QMutex m_sinkMutex;
+    /** Pause requested before the renderer thread could create the sink */
+    bool m_suspended;
     QIODevice *m_output;
     QAudioFormat m_format;
     QString m_device;

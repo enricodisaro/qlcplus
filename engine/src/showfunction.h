@@ -45,6 +45,8 @@ class ShowFunction final : public QObject
     Q_PROPERTY(int startTime READ startTime WRITE setStartTime NOTIFY startTimeChanged)
     Q_PROPERTY(int duration READ duration WRITE setDuration NOTIFY durationChanged)
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged)
+    Q_PROPERTY(int fadeInSpeed READ fadeInSpeed WRITE setFadeInSpeed NOTIFY fadeInSpeedChanged)
+    Q_PROPERTY(int fadeOutSpeed READ fadeOutSpeed WRITE setFadeOutSpeed NOTIFY fadeOutSpeedChanged)
     Q_PROPERTY(bool locked READ isLocked WRITE setLocked NOTIFY lockedChanged)
 
 public:
@@ -68,6 +70,21 @@ public:
     quint32 duration() const;
     quint32 duration(const Doc *doc) const;
 
+    /** Get/Set the fade in time of this item, which overrides the one of the
+     *  original Function without changing it. Like start time and duration, it
+     *  is expressed in milliseconds or beats, depending on the Function tempo.
+     *  Function::defaultSpeed() (-1 in QML) means "use the Function's own" */
+    void setFadeInSpeed(uint speed);
+    uint fadeInSpeed() const;
+
+    /** Get/Set the fade out time of this item, with the same rules of the
+     *  fade in. The fade out completes exactly at the end of the item */
+    void setFadeOutSpeed(uint speed);
+    uint fadeOutSpeed() const;
+
+    /** Tells if items of the given Function type can have their own fades */
+    static bool supportsFades(Function::Type type);
+
     /** Get/Set the color of the item when rendered in the Show Manager */
     void setColor(QColor color);
     QColor color() const;
@@ -89,6 +106,8 @@ signals:
     void durationChanged();
     void colorChanged();
     void lockedChanged();
+    void fadeInSpeedChanged();
+    void fadeOutSpeedChanged();
 
 private:
     /** ID of this class to uniquely identify it within a Show */
@@ -102,6 +121,10 @@ private:
 
     /** Duration of the Function in milliseconds */
     quint32 m_duration;
+
+    /** Fade times overriding the original Function ones */
+    uint m_fadeInSpeed;
+    uint m_fadeOutSpeed;
 
     /** Background color to be used when displaying the Function in
      *  the Show Manager */

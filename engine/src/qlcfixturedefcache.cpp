@@ -158,10 +158,11 @@ bool QLCFixtureDefCache::reloadFixtureDef(QLCFixtureDef *fixtureDef)
     if (idx == -1)
         return false;
 
-    QLCFixtureDef *def = m_defs.takeAt(idx);
+    // Don't touch the current definition until the new one is known to be
+    // good, and don't delete it, since there can be Fixtures using it
+    QLCFixtureDef *def = m_defs.at(idx);
     QString absPath = def->definitionSourceFile();
     bool isUser = def->isUser();
-    delete def;
 
     QLCFixtureDef *origDef = new QLCFixtureDef();
     QFile::FileError error = origDef->loadXML(absPath);
@@ -187,7 +188,9 @@ bool QLCFixtureDefCache::reloadFixtureDef(QLCFixtureDef *fixtureDef)
     origDef->setIsUser(isUser);
     origDef->setDefinitionSourceFile(absPath);
     origDef->setLoaded(true);
+    m_defs.removeAt(idx);
     m_defs << origDef;
+    m_replacedDefs << def;
 
     return true;
 }
@@ -212,10 +215,13 @@ bool QLCFixtureDefCache::reloadOrAddFixtureDef(QLCFixtureDef *fixtureDef)
             }
             else
             {
-                // Set as user and perform a deep copy.
-                def->setIsUser(true);
-                *def = *fixtureDef;
-                def->setLoaded(true);
+                // Replace the definition with a deep copy of the new one. Don't
+                // overwrite it, since there can be Fixtures using its modes
+                QLCFixtureDef *cacheCopy = new QLCFixtureDef(fixtureDef);
+                cacheCopy->setIsUser(true);
+                cacheCopy->setLoaded(true);
+                m_defs[i] = cacheCopy;
+                m_replacedDefs << def;
             }
 
             return true;
@@ -422,6 +428,8 @@ void QLCFixtureDefCache::clear()
 {
     while (m_defs.isEmpty() == false)
         delete m_defs.takeFirst();
+    while (m_replacedDefs.isEmpty() == false)
+        delete m_replacedDefs.takeFirst();
 }
 
 QDir QLCFixtureDefCache::systemDefinitionDirectory()

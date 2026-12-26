@@ -55,6 +55,16 @@ public:
 
     void write(MasterTimer *timer);
 
+    /** Set the BPM number the Show runs at. 0 to follow the global one */
+    void setOwnBPM(int bpm);
+
+    /** Forget about the given item, which is about to be deleted,
+     *  and stop its Function if it is running */
+    void releaseShowFunction(const ShowFunction *sf);
+
+    /** Forget about the Function with the given $id, which is about to be deleted */
+    void releaseFunction(quint32 id);
+
 private:
     const Doc *m_doc;
 
@@ -96,10 +106,62 @@ private:
      *  runner has to run, computed from m_beatFunctions */
     quint32 m_totalRunBeats;
 
-    /** List of the currently running Functions and their stop time */
-    QList < QPair<Function *, quint32> > m_runningQueue;
+    /** An item being played. All the times are in the Function
+     *  unit: milliseconds or beats, with 1000 units per beat */
+    struct RunningItem
+    {
+        ShowFunction *m_item;
+        Function *m_function;
+        const Track *m_track;
+        quint32 m_startTime;
+        quint32 m_endTime;
+        /** When to stop the Function. This comes before m_endTime if the
+         *  Function has to fade out by itself, to be done on m_endTime */
+        quint32 m_stopTime;
+        /** Fade times set on the item, or Function::defaultSpeed() */
+        uint m_fadeIn;
+        uint m_fadeOut;
+        /** If true, the fades are performed here through the intensity */
+        bool m_envelope;
+        /** Attribute override ID used to control the intensity */
+        int m_overrideId;
+        /** The last intensity set, to avoid setting it at every tick */
+        qreal m_intensity;
+    };
+
+    /** List of the items currently running */
+    QList<RunningItem> m_runningQueue;
+
+    /** The BPM number of the Show or 0 if it follows the global one */
+    int m_ownBPM;
+
+    /** Request to align the MasterTimer beats to the Show timeline */
+    bool m_beatSyncNeeded;
+
+    /** Time when the last beat occurred. Used only without a BPM number */
+    quint32 m_lastBeatTime;
 
 private:
+    /** Return true if the beat-based timeline is advancing */
+    bool beatsRunning() const;
+
+    /** The current position with a resolution finer than a single beat,
+     *  in the time unit of the given Function */
+    quint32 currentPosition(const Function *function) const;
+
+    /** Return the intensity of an item at the given position. This
+     *  is the one of the track, scaled by the item's fades, if any */
+    qreal itemIntensity(const RunningItem &item, quint32 position) const;
+
+    /** Update the intensity of the items having fades */
+    void updateFades();
+
+    /** Stop the Function of the item at $index and remove it from the queue */
+    void stopItem(int index);
+
+    /** Convert a fade time of an item to the unit expected by its Function */
+    uint nativeFade(const Function *function, uint fade) const;
+
     FunctionParent functionParent() const;
 
     /** Return true if $function is in the running queue for any item */

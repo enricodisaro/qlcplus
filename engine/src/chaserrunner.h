@@ -64,7 +64,9 @@ public:
     ChaserRunner(const Doc* doc, const Chaser* chaser, quint32 startTime = 0);
     ~ChaserRunner();
 
-private slots:
+public slots:
+    /** Update the running steps after a change of the Chaser.
+     *  The caller must hold the Chaser runner mutex, if there is one */
     void slotChaserChanged();
 
 private:

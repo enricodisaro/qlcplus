@@ -33,6 +33,27 @@
 
 #define KXMLQLCTrackFunctions QStringLiteral("Functions")
 
+/** Holds the lock of a Show, if there is one, while the items
+ *  of a Track change, since a running Show uses them */
+class ShowLocker final
+{
+public:
+    explicit ShowLocker(Show *show) : m_show(show)
+    {
+        if (m_show != NULL)
+            m_show->lockRunner();
+    }
+    ~ShowLocker()
+    {
+        if (m_show != NULL)
+            m_show->unlockRunner();
+    }
+
+private:
+    Q_DISABLE_COPY(ShowLocker)
+    Show *m_show;
+};
+
 Track::Track(quint32 sceneID, QObject *parent)
     : QObject(parent)
     , m_id(Track::invalidId())
@@ -45,7 +66,9 @@ Track::Track(quint32 sceneID, QObject *parent)
 
 Track::~Track()
 {
-
+    // Show Items don't have a parent: this Track owns them
+    qDeleteAll(m_functions);
+    m_functions.clear();
 }
 
 /****************************************************************************
@@ -133,7 +156,10 @@ ShowFunction *Track::createShowFunction(quint32 functionID)
     quint32 uId = show == NULL ? 0 : show->getLatestShowFunctionId();
     ShowFunction *func = new ShowFunction(uId);
     func->setFunctionID(functionID);
-    m_functions.append(func);
+    {
+        ShowLocker locker(show);
+        m_functions.append(func);
+    }
 
     return func;
 }
@@ -148,6 +174,7 @@ bool Track::addShowFunction(ShowFunction *func)
     if (show != NULL && func->functionID() == show->id())
         return false;
 
+    ShowLocker locker(show);
     m_functions.append(func);
 
     return true;
@@ -167,9 +194,17 @@ bool Track::removeShowFunction(ShowFunction *function, bool performDelete)
     if (m_functions.contains(function) == false)
         return false;
 
+    Show *show = qobject_cast<Show *>(parent());
+    ShowLocker locker(show);
+
     ShowFunction *func = m_functions.takeAt(m_functions.indexOf(function));
     if (performDelete && func)
+    {
+        // the Show can be running right now, and so be using this item
+        if (show != NULL)
+            show->releaseShowFunction(func);
         delete func;
+    }
 
     return true;
 }
@@ -182,7 +217,7 @@ QList <ShowFunction *> Track::showFunctions() const
 /*****************************************************************************
  * Load & Save
  *****************************************************************************/
-bool Track::saveXML(QXmlStreamWriter *doc) const
+bool Track::saveXML(QXmlStreamWriter *doc, bool saveItemIDs) const
 {
     Q_ASSERT(doc != NULL);
 
@@ -198,7 +233,7 @@ bool Track::saveXML(QXmlStreamWriter *doc) const
     if (m_functions.isEmpty() == false)
     {
         foreach (ShowFunction *func, showFunctions())
-            func->saveXML(doc);
+            func->saveXML(doc, saveItemIDs ? this->id() : UINT_MAX);
     }
 
     doc->writeEndElement();
@@ -255,7 +290,12 @@ bool Track::loadXML(QXmlStreamReader &root)
         if (root.name() == KXMLShowFunction)
         {
             Show *show = qobject_cast<Show *>(parent());
-            quint32 uId = show == NULL ? 0 : show->getLatestShowFunctionId();
+            quint32 uId = 0;
+            // the IDs are present only when undoing the deletion of a Track
+            if (root.attributes().hasAttribute(KXMLShowFunctionUid))
+                uId = root.attributes().value(KXMLShowFunctionUid).toString().toUInt();
+            else if (show != NULL)
+                uId = show->getLatestShowFunctionId();
             ShowFunction *newFunc = new ShowFunction(uId);
             newFunc->loadXML(root);
             if (addShowFunction(newFunc) == false)

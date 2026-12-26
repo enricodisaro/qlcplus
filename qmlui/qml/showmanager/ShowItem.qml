@@ -99,7 +99,7 @@ Item
         // the current BPM affects the on-screen position of items whose
         // own tempo type differs from the Show's timeline division (see
         // updateGeometry())
-        target: ioManager
+        target: showManager
         function onBpmNumberChanged() { updateGeometry() }
     }
 
@@ -123,8 +123,8 @@ Item
         {
             if (itemIsBeats)
             {
-                x = TimeUtils.beatsToTimeSize(startTime, ioManager.bpmNumber, timeScale, tickSize)
-                width = TimeUtils.beatsToTimeSize(duration, ioManager.bpmNumber, timeScale, tickSize)
+                x = TimeUtils.beatsToTimeSize(startTime, showManager.bpmNumber, timeScale, tickSize)
+                width = TimeUtils.beatsToTimeSize(duration, showManager.bpmNumber, timeScale, tickSize)
             }
             else
             {
@@ -141,8 +141,8 @@ Item
             }
             else
             {
-                x = TimeUtils.timeToBeatSize(startTime, ioManager.bpmNumber, beatsDivision, tickSize)
-                width = TimeUtils.timeToBeatSize(duration, ioManager.bpmNumber, beatsDivision, tickSize)
+                x = TimeUtils.timeToBeatSize(startTime, showManager.bpmNumber, beatsDivision, tickSize)
+                width = TimeUtils.timeToBeatSize(duration, showManager.bpmNumber, beatsDivision, tickSize)
             }
         }
     }
@@ -162,15 +162,20 @@ Item
         if (timeDivision === Show.Time)
         {
             return itemIsBeats
-                    ? TimeUtils.beatsToTimeSize(value, ioManager.bpmNumber, timeScale, tickSize)
+                    ? TimeUtils.beatsToTimeSize(value, showManager.bpmNumber, timeScale, tickSize)
                     : TimeUtils.timeToSize(value, timeScale, tickSize)
         }
         else
         {
             return itemIsBeats
                     ? TimeUtils.beatsToSize(value, tickSize, beatsDivision)
-                    : TimeUtils.timeToBeatSize(value, ioManager.bpmNumber, beatsDivision, tickSize)
+                    : TimeUtils.timeToBeatSize(value, showManager.bpmNumber, beatsDivision, tickSize)
         }
+    }
+
+    function isMediaItem()
+    {
+        return funcRef && (funcRef.type === QLCFunction.AudioType || funcRef.type === QLCFunction.VideoType)
     }
 
     function updateTooltipText()
@@ -300,6 +305,14 @@ Item
             function onBeatsDivisionChanged() { prCanvas.requestPaint() }
         }
 
+        Connections
+        {
+            target: sfRef
+
+            function onFadeInSpeedChanged() { prCanvas.requestPaint() }
+            function onFadeOutSpeedChanged() { prCanvas.requestPaint() }
+        }
+
         /* Repaint the preview lines when the referenced Function
            is modified (e.g. a Chaser step time or an EFX duration) */
         Connections
@@ -343,6 +356,42 @@ Item
             context.fillStyle = "transparent"
             context.lineWidth = 1
 
+            /* The fades set on this very item: shade the area they cut away */
+            if (sfRef.fadeInSpeed > 0 || sfRef.fadeOutSpeed > 0)
+            {
+                var fiWidth = sfRef.fadeInSpeed > 0 ? Math.min(timeValueToPixels(sfRef.fadeInSpeed), itemRoot.width) : 0
+                var foWidth = sfRef.fadeOutSpeed > 0 ? Math.min(timeValueToPixels(sfRef.fadeOutSpeed), itemRoot.width) : 0
+
+                context.fillStyle = "rgba(0, 0, 0, 0.45)"
+                context.beginPath()
+                context.moveTo(0, itemRoot.height)
+                context.lineTo(0, 0)
+                context.lineTo(fiWidth, 0)
+                context.closePath()
+                context.moveTo(itemRoot.width, itemRoot.height)
+                context.lineTo(itemRoot.width, 0)
+                context.lineTo(itemRoot.width - foWidth, 0)
+                context.closePath()
+                context.fill()
+
+                context.strokeStyle = "yellow"
+                context.lineWidth = 2
+                context.beginPath()
+                if (fiWidth > 0)
+                {
+                    context.moveTo(0, itemRoot.height)
+                    context.lineTo(fiWidth, 0)
+                }
+                if (foWidth > 0)
+                {
+                    context.moveTo(itemRoot.width - foWidth, 0)
+                    context.lineTo(itemRoot.width, itemRoot.height)
+                }
+                context.stroke()
+                context.strokeStyle = "#ddd"
+                context.lineWidth = 1
+            }
+
             context.beginPath()
 
             //console.log("About to paint " + previewData.length + " values")
@@ -379,6 +428,9 @@ Item
                         xPos = 0
                     break
                     case ShowManager.FadeIn:
+                        // for Audio and Video, the item fade replaces the original one
+                        if (stepsCount === 0 && isMediaItem() && sfRef.fadeInSpeed >= 0)
+                            break
                         var fiEnd = timeValueToPixels(lastTime + previewData[i + 1])
                         context.moveTo(xPos, itemRoot.height)
                         context.lineTo(fiEnd, 0)
@@ -391,6 +443,8 @@ Item
                         stepsCount++
                     break
                     case ShowManager.FadeOut:
+                        if (stepsCount === 0 && isMediaItem() && sfRef.fadeOutSpeed >= 0)
+                            break
                         var foEnd = timeValueToPixels(lastTime + previewData[i + 1])
                         context.moveTo(stepsCount ? xPos : itemRoot.width - foEnd, 0)
                         context.lineTo(stepsCount ? foEnd : itemRoot.width, itemRoot.height)
@@ -542,12 +596,12 @@ Item
                 var newTime
                 if (timeDivision === Show.Time)
                     newTime = itemIsBeats
-                            ? TimeUtils.posToBeatsMsOnTimeline(dropX, timeScale, tickSize, ioManager.bpmNumber)
+                            ? TimeUtils.posToBeatsMsOnTimeline(dropX, timeScale, tickSize, showManager.bpmNumber)
                             : TimeUtils.posToMs(dropX, timeScale, tickSize)
                 else
                     newTime = itemIsBeats
                             ? TimeUtils.posToBeat(dropX, tickSize, beatsDivision)
-                            : TimeUtils.posToBeatMs(dropX, tickSize, ioManager.bpmNumber, beatsDivision)
+                            : TimeUtils.posToBeatMs(dropX, tickSize, showManager.bpmNumber, beatsDivision)
 
                 var newTrackIdx = Math.round((itemRoot.y + showItemBody.y) / itemRoot.height)
                 if (newTime < 0)
@@ -750,8 +804,8 @@ Item
                     {
                         if (itemIsBeats)
                         {
-                            newStartTime = TimeUtils.posToBeatsMsOnTimeline(itemRoot.x, timeScale, tickSize, ioManager.bpmNumber)
-                            newDuration = TimeUtils.posToBeatsMsOnTimeline(itemRoot.width, timeScale, tickSize, ioManager.bpmNumber)
+                            newStartTime = TimeUtils.posToBeatsMsOnTimeline(itemRoot.x, timeScale, tickSize, showManager.bpmNumber)
+                            newDuration = TimeUtils.posToBeatsMsOnTimeline(itemRoot.width, timeScale, tickSize, showManager.bpmNumber)
                         }
                         else
                         {
@@ -768,8 +822,8 @@ Item
                         }
                         else
                         {
-                            newStartTime = TimeUtils.posToBeatMs(itemRoot.x, tickSize, ioManager.bpmNumber, beatsDivision)
-                            newDuration = TimeUtils.posToBeatMs(itemRoot.width, tickSize, ioManager.bpmNumber, beatsDivision)
+                            newStartTime = TimeUtils.posToBeatMs(itemRoot.x, tickSize, showManager.bpmNumber, beatsDivision)
+                            newDuration = TimeUtils.posToBeatMs(itemRoot.width, tickSize, showManager.bpmNumber, beatsDivision)
                         }
                     }
 
@@ -882,14 +936,14 @@ Item
                     if (timeDivision === Show.Time)
                     {
                         newDuration = itemIsBeats
-                                ? TimeUtils.posToBeatsMsOnTimeline(itemRoot.width, timeScale, tickSize, ioManager.bpmNumber)
+                                ? TimeUtils.posToBeatsMsOnTimeline(itemRoot.width, timeScale, tickSize, showManager.bpmNumber)
                                 : TimeUtils.posToMs(itemRoot.width, timeScale, tickSize)
                     }
                     else
                     {
                         newDuration = itemIsBeats
                                 ? (Math.round(itemRoot.width / (tickSize / beatsDivision)) * 1000)
-                                : TimeUtils.posToBeatMs(itemRoot.width, tickSize, ioManager.bpmNumber, beatsDivision)
+                                : TimeUtils.posToBeatMs(itemRoot.width, tickSize, showManager.bpmNumber, beatsDivision)
                     }
 
                     if (showManager.setShowItemDuration(sfRef, newDuration) === false)

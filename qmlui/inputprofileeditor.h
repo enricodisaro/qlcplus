@@ -22,6 +22,7 @@
 
 #include <QQmlListProperty>
 #include <QVariant>
+#include <QPointer>
 #include <QObject>
 #include <QMap>
 #include <QColor>
@@ -174,7 +175,7 @@ private:
     // an input signal comes from a button or a fader
     QMap<quint32, QVector<uchar>> m_channelsMap;
 
-    QLCInputChannel *m_editChannel;
+    QPointer<QLCInputChannel> m_editChannel;
 };
 
 #endif
