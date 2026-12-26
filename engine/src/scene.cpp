@@ -800,7 +800,15 @@ void Scene::processValue(MasterTimer *timer, QList<Universe*> ua, uint fadeIn, c
         }
         else
         {
-            if (tempoType() == Beats)
+            if (overrideFadeInSpeed() != defaultSpeed() && overrideTempoType() != Original &&
+                overrideTempoType() != tempoType())
+            {
+                /* The fade time comes from a Chaser having a different tempo type, so
+                 * it's in the Chaser unit. Steps are already aligned to the beats */
+                fc.setFadeTime(overrideTempoType() == Beats ?
+                               beatsToTime(fadeIn, timer->beatTimeDuration()) : fadeIn);
+            }
+            else if (tempoType() == Beats)
             {
                 int fadeInTime = beatsToTime(fadeIn, timer->beatTimeDuration());
                 int beatOffset = timer->nextBeatTimeOffset();
@@ -831,7 +839,10 @@ void Scene::handleFadersEnd(MasterTimer *timer)
     }
     else
     {
-        if (tempoType() == Beats)
+        TempoType fadeTempo = tempoType();
+        if (overrideFadeOutSpeed() != defaultSpeed() && overrideTempoType() != Original)
+            fadeTempo = overrideTempoType();
+        if (fadeTempo == Beats)
             fadeout = beatsToTime(fadeout, timer->beatTimeDuration());
 
         foreach (QSharedPointer<GenericFader> fader, m_fadersMap)

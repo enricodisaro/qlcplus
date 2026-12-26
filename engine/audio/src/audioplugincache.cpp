@@ -98,6 +98,9 @@ void AudioPluginCache::load(const QDir &dir)
         else
             qDebug() << "Failed to load plugin: " << loader.errorString();
     }
+
+    if (m_pluginsMap.isEmpty())
+        qWarning() << "No audio decoder available in" << dir.path() << ": audio files cannot be used!";
 }
 
 QStringList AudioPluginCache::getSupportedFormats()

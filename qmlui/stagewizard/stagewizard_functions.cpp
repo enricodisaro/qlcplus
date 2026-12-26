@@ -49,7 +49,9 @@
 #include "virtualconsole/vcslider.h"
 #include "virtualconsole/vccuelist.h"
 #include "virtualconsole/vcxypad.h"
+#include "colorchasebuilder.h"
 #include "contextmanager.h"
+#include "sequence.h"
 #include "mainview3d.h"
 #include "fixtureutils.h"
 #include "inputoutputmap.h"
@@ -1241,6 +1243,78 @@ Chaser *StageWizard::generateSplitColor(const FixtureGroupEntry &grp, const QStr
     return makeChaserFromScenes({ s1, s2 },
                                 tr("%1 – Split Color").arg(prefix),
                                 200, 500);
+}
+
+QString StageWizard::colorChaserName(int pattern)
+{
+    switch (pattern)
+    {
+        case ColorChaseBuilder::Wave:        return tr("Color Wave");
+        case ColorChaseBuilder::Comet:       return tr("Comet");
+        case ColorChaseBuilder::CenterBurst: return tr("Center Burst");
+        case ColorChaseBuilder::Weave:       return tr("Color Weave");
+        case ColorChaseBuilder::Build:       return tr("Color Build");
+        case ColorChaseBuilder::Storm:       return tr("Color Storm");
+        default:                             return QString();
+    }
+}
+
+int StageWizard::colorChaserFlag(int pattern)
+{
+    // same order of ColorChaseBuilder::Pattern
+    return EffectChaserWave << pattern;
+}
+
+bool StageWizard::isEffectActive(int flag) const
+{
+    for (const EffectEntry &e : m_effects)
+        if (e.flag == flag)
+            return e.enabled && e.available;
+    return false;
+}
+
+void StageWizard::generateColorChasers(const FixtureGroupEntry &grp, const QString &prefix)
+{
+    if (!grp.hasRGB && !grp.hasCMY)
+        return;
+
+    ColorChaseBuilder builder(m_doc, grp.groupId, grp.fixtureIDs);
+    if (!builder.isValid())
+        return;
+
+    builder.setTheme(ColorChaseBuilder::Theme(m_chaserTheme));
+    builder.setSpeed(ColorChaseBuilder::Speed(m_chaserSpeed));
+    builder.setBeatSync(m_chaserBeatSync);
+
+    const QString path = wizardPath(prefix + "/" + tr("Color Chasers"));
+    QList<quint32> chasers;
+
+    for (int i = 0; i < ColorChaseBuilder::PatternCount; i++)
+    {
+        if (!isEffectActive(colorChaserFlag(i)))
+            continue;
+
+        quint32 sceneID = Function::invalidId();
+        Sequence *sequence = builder.build(ColorChaseBuilder::Pattern(i),
+                                           tr("%1 – %2").arg(prefix).arg(colorChaserName(i)),
+                                           path, &sceneID);
+        if (sequence == nullptr)
+            continue;
+
+        chasers.append(sequence->id());
+        // The hidden Scene has the same name of its Sequence, and the Virtual Console
+        // looks for functions by name: the Sequence has to come first
+        m_generatedFunctionIDs.append(sequence->id());
+        m_generatedFunctionIDs.append(sceneID);
+    }
+
+    // A medley of a single chaser would be just a copy of it
+    if (isEffectActive(EffectChaserMedley) && chasers.count() > 1)
+    {
+        Chaser *medley = builder.buildMedley(chasers, tr("%1 – %2").arg(prefix).arg(tr("Medley")), path);
+        if (medley != nullptr)
+            m_generatedFunctionIDs.append(medley->id());
+    }
 }
 
 Scene *StageWizard::generateBlinderHit(const FixtureGroupEntry &grp, const QString &prefix)

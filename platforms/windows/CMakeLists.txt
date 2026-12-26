@@ -37,7 +37,30 @@ copy_system_library(mmedia_files "libvorbisenc-2.dll")
 copy_system_library(mmedia_files "libFLAC.dll")
 copy_system_library(mmedia_files "libsndfile-1.dll")
 
+# file names only, as arguments of a command
+set(mmedia_names "")
+foreach(mmedia_file ${mmedia_files})
+    get_filename_component(mmedia_name ${mmedia_file} NAME)
+    string(APPEND mmedia_names " ${mmedia_name}")
+endforeach()
+
 install(FILES ${mmedia_files} DESTINATION ${mmedia_path})
+
+# The libraries above depend on other ones, which change with every MSYS2
+# update: e.g. FLAC 1.5.0-3 started to need libwinpthread-1.dll and LAME 4.1
+# needs libiconv-2.dll. If one is missing, Windows refuses to load the audio
+# plugin and no audio file is recognized anymore, with no visible error.
+# So follow the actual dependencies, and stop the build if one is not found.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+install(CODE "
+    execute_process(
+        COMMAND \"${Python3_EXECUTABLE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/copy_dll_deps.py\"
+                \"${SYS_LIBS_PATH}\" \"${mmedia_path}\" ${mmedia_names}
+        RESULT_VARIABLE deps_result)
+    if(NOT deps_result EQUAL 0)
+        message(FATAL_ERROR \"Cannot deploy the dependencies of the audio libraries\")
+    endif()
+")
 
 # NullSoft installer files
 set(nsis_path "${INSTALLROOT}/${DATADIR}")

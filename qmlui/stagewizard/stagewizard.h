@@ -71,6 +71,11 @@ class StageWizard : public QObject
     // ── Step 4 – Effects ─────────────────────────────────────────────────────
     Q_PROPERTY(QVariant effectsModel READ effectsModel NOTIFY effectsModelChanged)
 
+    // Options of the color chasers: see ColorChaseBuilder
+    Q_PROPERTY(int  chaserTheme    READ chaserTheme    WRITE setChaserTheme    NOTIFY chaserOptionsChanged)
+    Q_PROPERTY(int  chaserSpeed    READ chaserSpeed    WRITE setChaserSpeed    NOTIFY chaserOptionsChanged)
+    Q_PROPERTY(bool chaserBeatSync READ chaserBeatSync WRITE setChaserBeatSync NOTIFY chaserOptionsChanged)
+
     // ── Step 5 – External controller ─────────────────────────────────────────
     Q_PROPERTY(QVariant controllersModel READ controllersModel NOTIFY controllersModelChanged)
     Q_PROPERTY(int  controllerUniverse READ controllerUniverse WRITE setControllerUniverse NOTIFY controllerChanged)
@@ -132,7 +137,14 @@ public:
         EffectFireworks     = 1 << 16,
         EffectPlasma        = 1 << 17,
         EffectMarquee       = 1 << 18,
-        EffectAmbientLoop   = 1 << 22
+        EffectAmbientLoop   = 1 << 22,
+        EffectChaserWave    = 1 << 23,
+        EffectChaserComet   = 1 << 24,
+        EffectChaserBurst   = 1 << 25,
+        EffectChaserWeave   = 1 << 26,
+        EffectChaserBuild   = 1 << 27,
+        EffectChaserStorm   = 1 << 28,
+        EffectChaserMedley  = 1 << 29
     };
     Q_ENUM(EffectFlag)
     Q_DECLARE_FLAGS(EffectFlags, EffectFlag)
@@ -229,6 +241,17 @@ public:
      *  on when any is currently off, otherwise turns all off. */
     Q_INVOKABLE void setFamilyEffectsEnabled(const QString &family);
 
+    /** Colours (ColorChaseBuilder::Theme) and speed (ColorChaseBuilder::Speed)
+     *  of the generated color chasers */
+    int chaserTheme() const { return m_chaserTheme; }
+    void setChaserTheme(int theme);
+    int chaserSpeed() const { return m_chaserSpeed; }
+    void setChaserSpeed(int speed);
+
+    /** If true, the color chasers are timed in beats, to follow the BPM number */
+    bool chaserBeatSync() const { return m_chaserBeatSync; }
+    void setChaserBeatSync(bool enable);
+
     /** Returns a human-readable preview string, e.g. "3 scenes + 1 chaser". */
     Q_INVOKABLE QString effectPreview(int effectFlag) const;
 
@@ -285,6 +308,7 @@ signals:
     void stageTypeChanged(int type);
     void envSizeChanged();
     void effectsModelChanged();
+    void chaserOptionsChanged();
     void controllersModelChanged();
     void controllerChanged();
     void canGoNextChanged();
@@ -408,6 +432,12 @@ private:
     Chaser *generateHeartbeat(const FixtureGroupEntry &grp, const QString &prefix);
     Chaser *generateColorRainbow(const FixtureGroupEntry &grp, const QString &prefix);
     Chaser *generateSplitColor(const FixtureGroupEntry &grp, const QString &prefix);
+    /** Generate all the enabled color chasers of a group */
+    void generateColorChasers(const FixtureGroupEntry &grp, const QString &prefix);
+    /** Name and effect flag of a color chaser pattern */
+    static QString colorChaserName(int pattern);
+    static int colorChaserFlag(int pattern);
+    bool isEffectActive(int flag) const;
     Scene  *generateBlinderHit(const FixtureGroupEntry &grp, const QString &prefix);
     /** Show-level scene: all blinder-role fixtures at full, 300 ms fade-out, for
      *  a momentary Flash button. Returns nullptr when there are no blinders. */
@@ -695,6 +725,10 @@ private:
 
     QList<FixtureGroupEntry> m_groups;
     QList<EffectEntry>       m_effects;
+
+    int  m_chaserTheme = 0;
+    int  m_chaserSpeed = 1;
+    bool m_chaserBeatSync = false;
 
     // ── Step 5 state ────────────────────────────────────────────────────────
     int  m_ctrlUniverse = -1;      ///< Patched input universe to map to, -1 = none

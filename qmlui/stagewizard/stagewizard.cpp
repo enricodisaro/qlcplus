@@ -49,6 +49,7 @@
 #include "virtualconsole/vcslider.h"
 #include "virtualconsole/vccuelist.h"
 #include "virtualconsole/vcxypad.h"
+#include "colorchasebuilder.h"
 #include "contextmanager.h"
 #include "mainview3d.h"
 #include "fixtureutils.h"
@@ -700,6 +701,11 @@ void StageWizard::buildEffectsModel()
     addEffect(EffectSplitColor,     tr("Split Color"),      tr("Color"),     anyRGB);
     addEffect(EffectGoboPalette,    tr("Gobo Palette"),     tr("Color"),     anyGobo);
 
+    // Color chasers family: multi-step patterns travelling across the fixtures
+    for (int i = 0; i < ColorChaseBuilder::PatternCount; i++)
+        addEffect(colorChaserFlag(i), colorChaserName(i), tr("Color Chasers"), anyRGB);
+    addEffect(EffectChaserMedley,   tr("Medley"),           tr("Color Chasers"), anyRGB);
+
     // Intensity / Strobe family
     addEffect(EffectShutter,        tr("Shutter Effects"),  tr("Intensity"), anyShutter);
     addEffect(EffectBlinderHit,     tr("Blinder Hit"),      tr("Intensity"), anyDimmer || anyShutter);
@@ -749,6 +755,11 @@ void StageWizard::applyShowTypeDefaults()
             enable(EffectColorPalette);
             enable(EffectColorRainbow);
             enable(EffectSplitColor);
+            enable(EffectChaserWave);
+            enable(EffectChaserComet);
+            enable(EffectChaserBurst);
+            enable(EffectChaserStorm);
+            enable(EffectChaserMedley);
             enable(EffectBlinderHit);
             enable(EffectStrobeChase);
             enable(EffectHeartbeat);
@@ -761,6 +772,9 @@ void StageWizard::applyShowTypeDefaults()
         case Concert:
             enable(EffectColorPalette);
             enable(EffectColorRainbow);
+            enable(EffectChaserWave);
+            enable(EffectChaserBurst);
+            enable(EffectChaserBuild);
             enable(EffectGoboPalette);
             enable(EffectBlinderHit);
             enable(EffectStrobeChase);
@@ -853,6 +867,30 @@ void StageWizard::setFamilyEffectsEnabled(const QString &family)
         emit effectsModelChanged();
 }
 
+void StageWizard::setChaserTheme(int theme)
+{
+    if (theme == m_chaserTheme || theme < 0 || theme >= ColorChaseBuilder::ThemeCount)
+        return;
+    m_chaserTheme = theme;
+    emit chaserOptionsChanged();
+}
+
+void StageWizard::setChaserSpeed(int speed)
+{
+    if (speed == m_chaserSpeed || speed < ColorChaseBuilder::Slow || speed > ColorChaseBuilder::Fast)
+        return;
+    m_chaserSpeed = speed;
+    emit chaserOptionsChanged();
+}
+
+void StageWizard::setChaserBeatSync(bool enable)
+{
+    if (enable == m_chaserBeatSync)
+        return;
+    m_chaserBeatSync = enable;
+    emit chaserOptionsChanged();
+}
+
 QString StageWizard::effectPreview(int effectFlag) const
 {
     // Rough preview counts – not computed yet, just indicative for the UI
@@ -897,6 +935,15 @@ QString StageWizard::effectPreview(int effectFlag) const
         case EffectPlasma:
         case EffectMarquee:
             return tr("%1 RGB matrix(es)").arg(qMax(1, matrixGroups));
+        case EffectChaserWave:
+        case EffectChaserComet:
+        case EffectChaserBurst:
+        case EffectChaserWeave:
+        case EffectChaserBuild:
+        case EffectChaserStorm:
+            return tr("%1 sequence(s)").arg(qMax(1, rgbGroups));
+        case EffectChaserMedley:
+            return tr("chains the selected color chasers");
         case EffectAmbientLoop:
             return tr("1 chaser");
         default:
@@ -989,6 +1036,11 @@ void StageWizard::reset()
     m_generatedFunctionIDs.clear();
     m_generatedGroupIDs.clear();
     m_hasAllGroups = false;
+    m_chaserTheme  = ColorChaseBuilder::Rainbow;
+    m_chaserSpeed  = ColorChaseBuilder::Normal;
+    // chasers in beats don't move at all when nothing is generating beats
+    m_chaserBeatSync = m_doc->inputOutputMap()->beatGeneratorType() != InputOutputMap::Disabled;
+    emit chaserOptionsChanged();
     m_ctrlUniverse = -1;
     m_ctrlMap      = true;
     m_ctrlFeedback = true;
@@ -1295,6 +1347,9 @@ void StageWizard::generateGroupFunctions(const FixtureGroupEntry &grp)
     // Centre button, so it has to exist whenever the group can move.
     if (grp.hasMovement)
         baseMovementPosition(grp, AnchorCentre);
+
+    // Multi-step color chasers, in their own folder
+    generateColorChasers(grp, prefix);
 
     // Everything the effect generators add below goes under the group's
     // "Effects" folder. Snapshot the id list, then path the new entries.

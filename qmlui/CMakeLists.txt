@@ -83,6 +83,7 @@ set(SRC_FILES
     virtualconsole/vcspeeddialpreset.cpp virtualconsole/vcspeeddialpreset.h
     virtualconsole/virtualconsole.cpp virtualconsole/virtualconsole.h
     stagewizard/stagewizard.cpp stagewizard/stagewizard.h
+    stagewizard/colorchasebuilder.cpp stagewizard/colorchasebuilder.h
     stagewizard/stagewizard_placement.cpp
     stagewizard/stagewizard_functions.cpp
     stagewizard/stagewizard_colors.cpp

@@ -29,6 +29,7 @@ Item
     readonly property var familyIcons: ({
         "Color":     "🎨",
         "Intensity": "💡",
+        [qsTr("Color Chasers")]: "🌈",
         "Movement":  "🎯",
         "Matrix":    "▦",
         "Show Cues": "🎬"
@@ -37,6 +38,7 @@ Item
     readonly property var familyColors: ({
         "Color":     "#3A2A6A",
         "Intensity": "#4A2A2A",
+        [qsTr("Color Chasers")]: "#5A2A5A",
         "Movement":  "#2A3A6A",
         "Matrix":    "#2A4A3A",
         "Show Cues": "#3A3A2A"
@@ -139,11 +141,77 @@ Item
         }
     }
 
+    // ── Options of the color chasers ─────────────────────────────────────────
+    RowLayout
+    {
+        id: chaserOptions
+        anchors.top: hdr.bottom
+        anchors.topMargin: UISettings.listItemHeight * 0.4
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: UISettings.listItemHeight
+        spacing: 10
+
+        RobotoText
+        {
+            label: qsTr("Color chasers:")
+            labelColor: "#AAAACC"
+            fontBold: true
+        }
+
+        RobotoText { label: qsTr("Colors"); labelColor: "#AAAACC" }
+
+        CustomComboBox
+        {
+            implicitWidth: UISettings.bigItemHeight * 1.5
+            implicitHeight: UISettings.listItemHeight
+            // same order of ColorChaseBuilder::Theme
+            model: [
+                { mLabel: qsTr("Rainbow"), mValue: 0 },
+                { mLabel: qsTr("Fire"), mValue: 1 },
+                { mLabel: qsTr("Ocean"), mValue: 2 },
+                { mLabel: qsTr("Neon"), mValue: 3 },
+                { mLabel: qsTr("Sunset"), mValue: 4 }
+            ]
+            currValue: stageWizard ? stageWizard.chaserTheme : 0
+            onValueChanged: (value) => { if (stageWizard) stageWizard.chaserTheme = value }
+        }
+
+        RobotoText { label: qsTr("Speed"); labelColor: "#AAAACC" }
+
+        CustomComboBox
+        {
+            implicitWidth: UISettings.bigItemHeight * 1.5
+            implicitHeight: UISettings.listItemHeight
+            // same order of ColorChaseBuilder::Speed
+            model: [
+                { mLabel: qsTr("Slow"), mValue: 0 },
+                { mLabel: qsTr("Normal"), mValue: 1 },
+                { mLabel: qsTr("Fast"), mValue: 2 }
+            ]
+            currValue: stageWizard ? stageWizard.chaserSpeed : 1
+            onValueChanged: (value) => { if (stageWizard) stageWizard.chaserSpeed = value }
+        }
+
+        CustomCheckBox
+        {
+            implicitWidth: UISettings.listItemHeight
+            implicitHeight: UISettings.listItemHeight
+            checked: stageWizard ? stageWizard.chaserBeatSync : false
+            tooltip: qsTr("Time the chasers in beats. They need a BPM source, or a show with its own BPM")
+            onToggled: if (stageWizard) stageWizard.chaserBeatSync = checked
+        }
+
+        RobotoText { label: qsTr("Follow the BPM"); labelColor: "#AAAACC" }
+
+        Item { Layout.fillWidth: true }
+    }
+
     // ── Grouped effect families ──────────────────────────────────────────────
     Flickable
     {
         id: effectsFlick
-        anchors.top: hdr.bottom
+        anchors.top: chaserOptions.bottom
         anchors.topMargin: UISettings.listItemHeight * 0.4
         anchors.left: parent.left
         anchors.right: parent.right

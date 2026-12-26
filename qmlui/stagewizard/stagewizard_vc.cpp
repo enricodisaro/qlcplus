@@ -51,6 +51,7 @@
 #include "virtualconsole/vcslider.h"
 #include "virtualconsole/vccuelist.h"
 #include "virtualconsole/vcxypad.h"
+#include "colorchasebuilder.h"
 #include "contextmanager.h"
 #include "mainview3d.h"
 #include "fixtureutils.h"
@@ -904,6 +905,14 @@ void StageWizard::createVCLayout()
                       tr("Centre"));
             addEffect(tr("%1 – %2").arg(grp.name).arg(tr("Circle Chase")),
                       tr("Circle"));
+        }
+
+        // Color chasers: only the ones that have been generated get a button
+        if (grp.hasRGB || grp.hasCMY)
+        {
+            for (int i = 0; i < ColorChaseBuilder::PatternCount; i++)
+                addEffect(tr("%1 – %2").arg(grp.name).arg(colorChaserName(i)), colorChaserName(i));
+            addEffect(tr("%1 – %2").arg(grp.name).arg(tr("Medley")), tr("Medley"));
         }
 
         return row3Bottom;   // bottom Y reached by this page's content

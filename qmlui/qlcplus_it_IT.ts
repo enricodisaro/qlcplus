@@ -6188,6 +6188,46 @@ Auto: usa i BPM globali (%1)</translation>
         <source>%1 On</source>
         <translation>%1 acceso</translation>
     </message>
+    <message>
+        <source>Color Chasers</source>
+        <translation>Chaser di colori</translation>
+    </message>
+    <message>
+        <source>Medley</source>
+        <translation>Medley</translation>
+    </message>
+    <message>
+        <source>chains the selected color chasers</source>
+        <translation>concatena i chaser di colori selezionati</translation>
+    </message>
+    <message>
+        <source>Color Wave</source>
+        <translation>Onda di colori</translation>
+    </message>
+    <message>
+        <source>Comet</source>
+        <translation>Cometa</translation>
+    </message>
+    <message>
+        <source>Center Burst</source>
+        <translation>Esplosione dal centro</translation>
+    </message>
+    <message>
+        <source>Color Weave</source>
+        <translation>Intreccio di colori</translation>
+    </message>
+    <message>
+        <source>Color Build</source>
+        <translation>Accumulo di colori</translation>
+    </message>
+    <message>
+        <source>Color Storm</source>
+        <translation>Tempesta di colori</translation>
+    </message>
+    <message>
+        <source>%1 sequence(s)</source>
+        <translation>%1 sequenza/e</translation>
+    </message>
 </context>
 <context>
     <name>TimeEditTool</name>
@@ -9160,6 +9200,62 @@ sull&apos;oggetto per popolare questa lista</translation>
         <location filename="qml/stagewizard/WizardStep4Effects.qml" line="242"/>
         <source>All / None</source>
         <translation>Tutti / Nessuno</translation>
+    </message>
+    <message>
+        <source>Color Chasers</source>
+        <translation>Chaser di colori</translation>
+    </message>
+    <message>
+        <source>Color chasers:</source>
+        <translation>Chaser di colori:</translation>
+    </message>
+    <message>
+        <source>Colors</source>
+        <translation>Colori</translation>
+    </message>
+    <message>
+        <source>Rainbow</source>
+        <translation>Arcobaleno</translation>
+    </message>
+    <message>
+        <source>Fire</source>
+        <translation>Fuoco</translation>
+    </message>
+    <message>
+        <source>Ocean</source>
+        <translation>Oceano</translation>
+    </message>
+    <message>
+        <source>Neon</source>
+        <translation>Neon</translation>
+    </message>
+    <message>
+        <source>Sunset</source>
+        <translation>Tramonto</translation>
+    </message>
+    <message>
+        <source>Speed</source>
+        <translation>Velocità</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Lenta</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Normale</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Veloce</translation>
+    </message>
+    <message>
+        <source>Time the chasers in beats. They need a BPM source, or a show with its own BPM</source>
+        <translation>Temporizza i chaser in battute. Serve una sorgente BPM, oppure uno show con i propri BPM</translation>
+    </message>
+    <message>
+        <source>Follow the BPM</source>
+        <translation>Segui i BPM</translation>
     </message>
 </context>
 <context>
