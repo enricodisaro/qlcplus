@@ -18,11 +18,14 @@
 */
 #include <QSignalSpy>
 #include <QtTest>
+#include <atomic>
 
 #define private public
 #include "iopluginstub.h"
 #include "inputoutputmap_test.h"
 #include "inputoutputmap.h"
+#include "mastertimer.h"
+#include "dmxsource.h"
 #include "qlcinputsource.h"
 #include "grandmaster.h"
 #include "outputpatch.h"
@@ -858,6 +861,48 @@ void InputOutputMap_Test::grandMaster()
 
     iom.setGrandMasterValueMode(GrandMaster::Limit);
     QVERIFY(iom.grandMasterValueMode() == GrandMaster::Limit);
+}
+
+/** Writes a different value at every tick */
+class RampSource final : public DMXSource
+{
+public:
+    void writeDMX(MasterTimer *, QList<Universe *> universes) override
+    {
+        universes.first()->reset(0, 1);
+        universes.first()->write(0, ++m_value);
+    }
+
+    uchar m_value = 0;
+};
+
+void InputOutputMap_Test::outputWithBusyEventLoop()
+{
+    // The output must go on even when the GUI, that is
+    // the event loop of the main thread, is busy
+    Doc doc(this);
+    InputOutputMap *im = doc.inputOutputMap();
+    if (im->universesCount() == 0)
+        im->addUniverse();
+
+    std::atomic<int> count(0);
+    connect(im->universes().first(), &Universe::universeWritten, this, [&count]() { count++; },
+            Qt::DirectConnection);
+
+    RampSource source;
+    doc.masterTimer()->registerDMXSource(&source);
+    im->startUniverses();
+    doc.masterTimer()->start();
+
+    QThread::msleep(500);
+    const int written = count;
+
+    doc.masterTimer()->stop();
+    doc.masterTimer()->unregisterDMXSource(&source);
+    im->removeAllUniverses();
+
+    // 25 ticks, with some margin for a busy machine
+    QVERIFY2(written >= 12, qPrintable(QString::number(written)));
 }
 
 QTEST_APPLESS_MAIN(InputOutputMap_Test)

@@ -170,6 +170,12 @@ void MasterTimer::timerTick()
     timerTickFunctions(universes);
     timerTickDMXSources(universes);
 
+    // Wake up the universe threads straight from here. Going through a queued signal
+    // would involve the event loop of the GUI thread, since this is where the Universe
+    // objects live: the output would stutter every time the GUI is busy.
+    foreach (Universe *universe, universes)
+        universe->tick();
+
     doc->inputOutputMap()->releaseUniverses();
 
     m_beatRequested = false;

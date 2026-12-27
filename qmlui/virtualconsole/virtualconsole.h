@@ -25,6 +25,7 @@
 #include <QFont>
 #include <QHash>
 #include <QTimer>
+#include <QSet>
 #include <QPair>
 
 #include "previewcontext.h"
@@ -58,6 +59,7 @@ class VirtualConsole final : public PreviewContext
     Q_PROPERTY(int selectedWidgetsCount READ selectedWidgetsCount NOTIFY selectedWidgetsCountChanged)
     Q_PROPERTY(int clipboardItemsCount READ clipboardItemsCount NOTIFY clipboardItemsCountChanged)
     Q_PROPERTY(bool padColorsEnabled READ padColorsEnabled WRITE setPadColorsEnabled NOTIFY padColorsEnabledChanged)
+    Q_PROPERTY(QString padColorsStatus READ padColorsStatus NOTIFY padColorsStatusChanged)
     Q_PROPERTY(int padColorsEffect READ padColorsEffect WRITE setPadColorsEffect NOTIFY padColorsEffectChanged)
 
 public:
@@ -403,6 +405,13 @@ public:
     int padColorsEffect() const;
     void setPadColorsEffect(int effect);
 
+    /** A description of the controllers in use, and of what is missing to light their pads */
+    QString padColorsStatus() const;
+
+    /** Patch the feedback of the controller patched as input of $universe, if it's not
+     *  there yet. Return false if the controller has no line for this */
+    bool connectFeedback(quint32 universe);
+
     /** Light the pads bound to the control $controlID of $button, if this is currently
      *  displayed. Return false if $button has to send its feedback on its own */
     bool updatePads(VCButton *button, quint32 controlID);
@@ -420,6 +429,7 @@ protected slots:
 signals:
     void padColorsEnabledChanged();
     void padColorsEffectChanged();
+    void padColorsStatusChanged();
 
 private:
     /** Return true if the user has manually set the feedback of $source */
@@ -427,7 +437,17 @@ private:
                            const QLCInputChannel *channel) const;
 
 private:
+    /** Find out which universes have some pads, and make sure that they can be lit */
+    void preparePads();
+    void updatePadsStatus();
+
+private:
     bool m_padColorsEnabled;
+    QString m_padColorsStatus;
+    /** The universes used by the buttons */
+    QList<quint32> m_padUniverses;
+    /** The universes whose feedback has already been handled */
+    QSet<quint32> m_feedbackUniverses;
     int m_padColorsEffect;
     QTimer m_padsRefreshTimer;
 

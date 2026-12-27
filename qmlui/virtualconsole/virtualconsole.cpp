@@ -167,6 +167,7 @@ void VirtualConsole::resetContents()
 
     /* do it now, since the controllers are about to be unpatched */
     turnOffPads();
+    m_feedbackUniverses.clear();
     setPadColorsEnabled(true);
     setPadColorsEffect(PadColors::Blinking);
 
@@ -1543,28 +1544,146 @@ void VirtualConsole::setPadColorsEffect(int effect)
 bool VirtualConsole::hasCustomFeedback(const QLCInputSource *source, const QLCInputProfile *profile,
                                        const QLCInputChannel *channel) const
 {
-    /* Before the profile is known, a source has the default values.
-     * After that, it has the ones of the profile */
+    /* The user has chosen the colors of a pad when this is lit even if the button is
+     * inactive. In all the other cases the pad would be off most of the time, which
+     * is what this feature is meant to avoid. This includes the projects where just
+     * the active color is set, like the ones created by the old versions of the wizard */
     const uchar lower = source->feedbackValue(QLCInputFeedback::LowerValue);
-    const uchar upper = source->feedbackValue(QLCInputFeedback::UpperValue);
-    const uchar monitor = source->feedbackValue(QLCInputFeedback::MonitorValue);
+    if (lower <= 1 || lower == channel->lowerValue())
+        return false;
 
-    if ((lower != 0 && lower != channel->lowerValue()) ||
-        (upper != UCHAR_MAX && upper != channel->upperValue()) ||
-        (monitor != UCHAR_MAX && monitor != channel->upperValue()))
-            return true;
+    const QColor color = profile->colorTable().value(lower).second;
+    return color.isValid() == false || color != QColor(Qt::black);
+}
 
-    const QVariant profileParams = profile->channelExtraParams(channel);
-    for (QLCInputFeedback::FeedbackType type : { QLCInputFeedback::LowerValue,
-                                                 QLCInputFeedback::UpperValue,
-                                                 QLCInputFeedback::MonitorValue })
+bool VirtualConsole::connectFeedback(quint32 universe)
+{
+    InputOutputMap *ioMap = m_doc->inputOutputMap();
+    InputPatch *patch = ioMap->inputPatch(universe);
+    if (patch == nullptr || patch->isPatched() == false)
+        return false;
+
+    if (ioMap->feedbackPatch(universe) != nullptr)
+        return true;
+
+    /* The output line of a controller has the same name of the input one, except for the
+     * additional ports on Windows: "MIDIIN2 (Name)" and "MIDIOUT2 (Name)".
+     * With identical controllers, the lines are in the same order */
+    auto portName = [](const QString &name)
     {
-        const QVariant params = source->feedbackExtraParams(type);
-        if (params.isValid() && params.toInt() != -1 && params.toInt() != profileParams.toInt())
-            return true;
+        return name.startsWith("MIDIIN") ? QString(name).replace(0, 6, "MIDIOUT") : name;
+    };
+
+    const QStringList inputs = ioMap->pluginInputs(patch->pluginName());
+    const QStringList outputs = ioMap->pluginOutputs(patch->pluginName());
+    if (patch->input() >= quint32(inputs.count()))
+        return false;
+
+    const QString name = portName(inputs.at(int(patch->input())));
+    int skip = 0;
+    for (int i = 0; i < int(patch->input()); i++)
+        if (portName(inputs.at(i)) == name)
+            skip++;
+
+    for (int line = 0; line < outputs.count(); line++)
+    {
+        if (outputs.at(line) != name || skip-- > 0)
+            continue;
+
+        ioMap->setOutputPatch(universe, patch->pluginName(), QString(), QString(), quint32(line), true);
+        m_doc->setModified();
+        return ioMap->feedbackPatch(universe) != nullptr;
     }
 
+    qWarning() << "[Virtual Console] No feedback line found for" << name << "in" << outputs;
     return false;
+}
+
+QString VirtualConsole::padColorsStatus() const
+{
+    return m_padColorsStatus;
+}
+
+void VirtualConsole::preparePads()
+{
+    InputOutputMap *ioMap = m_doc->inputOutputMap();
+
+    /* the universes used by the buttons of all the pages */
+    QList<quint32> universes;
+    for (VCPage *vcPage : m_pages)
+    {
+        for (VCWidget *widget : vcPage->children(true))
+        {
+            if (widget == nullptr || widget->type() != VCWidget::ButtonWidget)
+                continue;
+            for (const QSharedPointer<QLCInputSource> &source : widget->inputSources())
+                if (universes.contains(source->universe()) == false)
+                    universes.append(source->universe());
+        }
+    }
+    std::sort(universes.begin(), universes.end());
+
+    for (quint32 universe : universes)
+    {
+        const InputPatch *patch = ioMap->inputPatch(universe);
+        if (m_padColorsEnabled == false || patch == nullptr || patch->profile() == nullptr ||
+            patch->profile()->hasColorTable() == false || m_feedbackUniverses.contains(universe))
+                continue;
+
+        /* just once: the user could have a reason to remove it */
+        if (connectFeedback(universe))
+            m_feedbackUniverses.insert(universe);
+    }
+
+    m_padUniverses = universes;
+}
+
+void VirtualConsole::updatePadsStatus()
+{
+    InputOutputMap *ioMap = m_doc->inputOutputMap();
+    QStringList lines;
+
+    for (quint32 universe : m_padUniverses)
+    {
+        const InputPatch *patch = ioMap->inputPatch(universe);
+        if (patch == nullptr || patch->isPatched() == false)
+        {
+            lines << tr("Universe %1: no input device").arg(universe + 1);
+            continue;
+        }
+
+        const QString name = patch->inputName();
+        if (patch->profile() == nullptr)
+        {
+            lines << tr("%1: choose its input profile in the Input/Output panel").arg(name);
+        }
+        else if (patch->profile()->hasColorTable() == false)
+        {
+            lines << tr("%1: the input profile \"%2\" has no colors").arg(name).arg(patch->profileName());
+        }
+        else if (ioMap->feedbackPatch(universe) == nullptr)
+        {
+            lines << tr("%1: enable its feedback in the Input/Output panel").arg(name);
+        }
+        else
+        {
+            int count = 0;
+            for (auto it = m_litPads.constBegin(); it != m_litPads.constEnd(); ++it)
+                if (it.key().first == universe)
+                    count++;
+            lines << tr("%1: %2 pads in use on this page").arg(name).arg(count);
+        }
+    }
+
+    if (lines.isEmpty())
+        lines << tr("No button is bound to a controller");
+
+    const QString status = lines.join("\n");
+    if (status == m_padColorsStatus)
+        return;
+
+    m_padColorsStatus = status;
+    emit padColorsStatusChanged();
 }
 
 static bool isDescendant(const QObject *object, const QObject *ancestor)
@@ -1644,6 +1763,8 @@ void VirtualConsole::slotRefreshPads()
         connect(universe, SIGNAL(hasFeedbackChanged()),
                 this, SLOT(schedulePadsRefresh()), Qt::UniqueConnection);
 
+    preparePads();
+
     const LitPads oldPads = m_litPads;
     m_litPads.clear();
 
@@ -1664,6 +1785,8 @@ void VirtualConsole::slotRefreshPads()
             m_doc->inputOutputMap()->sendFeedBack(it.key().first, it.key().second,
                                                   it.value().value, it.value().params);
     }
+
+    updatePadsStatus();
 }
 
 void VirtualConsole::turnOffPads()

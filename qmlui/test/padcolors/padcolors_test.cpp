@@ -309,12 +309,58 @@ void PadColors_Test::customFeedback()
     patch(MK2);
     VCButton *button = addButton(m_env->vc()->page(0), 128, Qt::red);
 
-    // the values set by hand win over the color of the button
-    QVERIFY(button->updateInputSourceFeedbackValues(0, 128, 0, 24, 24));
+    // a color chosen by hand for the inactive state wins over the color of the button
+    QVERIFY(button->updateInputSourceFeedbackValues(0, 128, MK2_GREEN, 24, 24));
     button->setState(VCButton::Active);
     QCOMPARE(m_plugin->m_pads[128].value, 24);
     button->setState(VCButton::Inactive);
-    QCOMPARE(m_plugin->m_pads[128].value, 0);
+    QCOMPARE(m_plugin->m_pads[128].value, MK2_GREEN);
+}
+
+void PadColors_Test::oldProjects()
+{
+    // The old versions of the wizard saved the color of the active button
+    // only. The pads must be lit anyway, even when the button is inactive
+    for (const QByteArray &feedback : { QByteArray("UpperValue=\"10\""),
+                                        QByteArray("LowerValue=\"1\" UpperValue=\"106\" LowerParams=\"6\" UpperParams=\"6\""),
+                                        QByteArray("LowerValue=\"0\" UpperValue=\"255\" MonitorValue=\"255\"") })
+    {
+        cleanup();
+        init();
+        patch(MK2);
+        VCButton *button = qobject_cast<VCButton *>(m_env->vc()->page(0)->addWidget(nullptr, "Button", QPoint()));
+        button->setBackgroundColor(Qt::red);
+
+        VCXMLReader xml("<Input ID=\"0\" Universe=\"0\" Channel=\"128\" " + feedback + "/>");
+        QVERIFY(button->loadXMLInputSource(xml.reader(), 0));
+        QTRY_VERIFY(m_plugin->m_pads.contains(128));
+        COMPARE_PAD(128, MK2_RED, MK2_SOLID);
+        button->setState(VCButton::Active);
+        COMPARE_PAD(128, MK2_RED, MK2_BLINK);
+    }
+}
+
+void PadColors_Test::automaticFeedback()
+{
+    VirtualConsole *vc = m_env->vc();
+    InputOutputMap *ioMap = m_env->doc()->inputOutputMap();
+    addButton(vc->page(0), 128, Qt::red);
+    QTRY_VERIFY(vc->padColorsStatus().contains("no input device"));
+
+    // the plugin has to be known to the I/O map, to look for the output lines
+    patch(MK2);
+    Universe *universe = ioMap->universes().first();
+    QTRY_VERIFY(vc->padColorsStatus().contains("1 pads"));
+
+    // the user removes the feedback: tell what is missing
+    universe->setFeedbackPatch(nullptr, QLCIOPlugin::invalidLine());
+    QVERIFY(universe->feedbackPatch() == nullptr);
+    QTRY_VERIFY(vc->padColorsStatus().contains("enable its feedback"));
+
+    // no profile
+    universe->setInputPatch(m_plugin, 0, nullptr);
+    vc->schedulePadsRefresh();
+    QTRY_VERIFY(vc->padColorsStatus().contains("choose its input profile"));
 }
 
 void PadColors_Test::pages()

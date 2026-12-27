@@ -44,6 +44,8 @@ private slots:
 
     void button();
     void customFeedback();
+    void oldProjects();
+    void automaticFeedback();
     void pages();
     void framePages();
     void disabledColors();

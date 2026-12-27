@@ -23,13 +23,16 @@
 
 #include <Windows.h>
 
+#include <QThread>
+#include <atomic>
+
 class MasterTimer;
 
 /** @addtogroup engine Engine
  * @{
  */
 
-class MasterTimerPrivate final
+class MasterTimerPrivate final : public QThread
 {
 public:
     explicit MasterTimerPrivate(MasterTimer* masterTimer);
@@ -37,15 +40,15 @@ public:
 
     void start();
     void stop();
-    bool isRunning() const;
 
-    void timerTick();
+private:
+    void run() override;
 
 private:
     MasterTimer* m_masterTimer;
-    UINT m_systemTimerResolution;
-    HANDLE m_phTimer;
-    bool m_run;
+    /** Signaled to interrupt the wait for the next tick */
+    HANDLE m_stopEvent;
+    std::atomic<bool> m_run;
 };
 
 /** @} */

@@ -1080,6 +1080,10 @@ void StageWizard::generateRGBMatrix(const FixtureGroupEntry &grp,
     }
     matrix->setAlgorithm(algo);
 
+    // Fade each step into the next one, otherwise the pattern moves in jerks
+    matrix->setFadeInSpeed(matrix->duration());
+    matrix->setFadeOutSpeed(matrix->duration());
+
     m_doc->addFunction(matrix);
     m_generatedFunctionIDs.append(matrix->id());
 }

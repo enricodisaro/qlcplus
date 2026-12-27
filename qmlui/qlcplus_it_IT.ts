@@ -8713,6 +8713,30 @@ sull&apos;oggetto per popolare questa lista</translation>
         <source>Page %1</source>
         <translation>Pagina %1</translation>
     </message>
+    <message>
+        <source>Universe %1: no input device</source>
+        <translation>Universo %1: nessun dispositivo in ingresso</translation>
+    </message>
+    <message>
+        <source>%1: choose its input profile in the Input/Output panel</source>
+        <translation>%1: scegli il suo profilo di ingresso nel pannello Ingressi/Uscite</translation>
+    </message>
+    <message>
+        <source>%1: the input profile &quot;%2&quot; has no colors</source>
+        <translation>%1: il profilo di ingresso &quot;%2&quot; non ha colori</translation>
+    </message>
+    <message>
+        <source>%1: enable its feedback in the Input/Output panel</source>
+        <translation>%1: attiva il suo feedback nel pannello Ingressi/Uscite</translation>
+    </message>
+    <message>
+        <source>%1: %2 pads in use on this page</source>
+        <translation>%1: %2 pad in uso in questa pagina</translation>
+    </message>
+    <message>
+        <source>No button is bound to a controller</source>
+        <translation>Nessun pulsante è associato a un controller</translation>
+    </message>
 </context>
 <context>
     <name>WidgetsList</name>

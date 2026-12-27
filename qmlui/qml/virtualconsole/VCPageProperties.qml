@@ -158,6 +158,19 @@ Rectangle
             onValueChanged: (value) => { virtualConsole.padColorsEffect = value }
         }
 
+        // what is missing, if the pads are off
+        Text
+        {
+            Layout.columnSpan: 2
+            Layout.fillWidth: true
+            visible: virtualConsole.padColorsEnabled
+            text: virtualConsole.padColorsStatus
+            wrapMode: Text.Wrap
+            color: UISettings.fgLight
+            font.family: UISettings.robotoFontName
+            font.pixelSize: UISettings.textSizeDefault * 0.75
+        }
+
         // row 4
         RowLayout
         {

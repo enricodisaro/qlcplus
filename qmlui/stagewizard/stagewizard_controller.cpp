@@ -18,6 +18,7 @@
 */
 
 #include "stagewizard.h"
+#include "virtualconsole.h"
 
 #include "doc.h"
 #include "function.h"
@@ -747,40 +748,8 @@ bool StageWizard::nextFaderChannel(CtrlSurface &surface, quint32 &channel) const
 
 void StageWizard::ensureFeedbackPatch()
 {
-    if (!m_ctrlFeedback || m_ctrlUniverse < 0)
-        return;
-
-    InputOutputMap *iomap = m_doc->inputOutputMap();
-    if (iomap == nullptr)
-        return;
-
-    quint32 uni = static_cast<quint32>(m_ctrlUniverse);
-
-    // Already set up (e.g. the user patched it themselves in the I/O panel).
-    if (iomap->feedbackPatch(uni) != nullptr)
-        return;
-
-    InputPatch *ip = iomap->inputPatch(uni);
-    if (ip == nullptr)
-        return;
-
-    // Feedback goes back out over the plugin's output line that carries the
-    // same name as the input line — that is the same physical device.
-    const QString inputName = ip->inputName();
-    int line = 0;
-    for (const QString &pLine : iomap->pluginOutputs(ip->pluginName()))
-    {
-        if (pLine == inputName)
-        {
-            iomap->setOutputPatch(uni, ip->pluginName(), QString(), QString(),
-                                  quint32(line), true);
-            m_doc->setModified();
-            return;
-        }
-        line++;
-    }
-
-    qDebug() << "[StageWizard] no matching feedback output line for" << inputName;
+    if (m_ctrlFeedback && m_ctrlUniverse >= 0)
+        m_virtualConsole->connectFeedback(quint32(m_ctrlUniverse));
 }
 
 // ── Widget mapping ───────────────────────────────────────────────────────────
