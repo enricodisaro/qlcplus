@@ -47,8 +47,10 @@ public:
     qreal pageScale() const;
     void setPageScale(qreal factor);
 
-private:
+    /** Return true if $widget and all its parents are visible */
     bool isEffectivelyVisible(const VCWidget *widget) const;
+
+private:
 
     /** Reference to a PreviewContext, registered to the Context Manager */
     PreviewContext *m_pageContext;

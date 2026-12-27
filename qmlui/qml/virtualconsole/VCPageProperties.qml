@@ -122,6 +122,42 @@ Rectangle
             }
         }
 
+        // Controller pads
+        RobotoText
+        {
+            height: gridItemsHeight
+            label: qsTr("Color the controller pads")
+        }
+        CustomCheckBox
+        {
+            implicitWidth: gridItemsHeight
+            implicitHeight: gridItemsHeight
+            checked: virtualConsole.padColorsEnabled
+            tooltip: qsTr("Light the pads of the controllers (e.g. APC Mini mk2, Launchpad) with the colors of the buttons, on all the pages")
+            onToggled: virtualConsole.padColorsEnabled = checked
+        }
+
+        RobotoText
+        {
+            height: gridItemsHeight
+            visible: virtualConsole.padColorsEnabled
+            label: qsTr("Active pads")
+        }
+        CustomComboBox
+        {
+            Layout.fillWidth: true
+            height: gridItemsHeight
+            visible: virtualConsole.padColorsEnabled
+            // same order of PadColors::Effect
+            model: [
+                { mLabel: qsTr("Blinking"), mValue: 0 },
+                { mLabel: qsTr("Pulsing"), mValue: 1 },
+                { mLabel: qsTr("Brighter"), mValue: 2 }
+            ]
+            currValue: virtualConsole.padColorsEffect
+            onValueChanged: (value) => { virtualConsole.padColorsEffect = value }
+        }
+
         // row 4
         RowLayout
         {

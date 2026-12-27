@@ -207,7 +207,7 @@ public:
     void addColor(uchar value, QString label, QColor color);
     void removeColor(uchar value);
 
-    QMap<uchar, QPair<QString, QColor>> colorTable();
+    QMap<uchar, QPair<QString, QColor>> colorTable() const;
 
 protected:
     QMap<uchar, QPair<QString, QColor>> m_colorTable;
@@ -220,7 +220,7 @@ public:
     void addMidiChannel(uchar channel, QString label);
     void removeMidiChannel(uchar channel);
 
-    QMap<uchar, QString> midiChannelTable();
+    QMap<uchar, QString> midiChannelTable() const;
 
 protected:
     QMap<uchar, QString> m_midiChannelTable;

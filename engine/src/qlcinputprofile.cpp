@@ -377,7 +377,7 @@ void QLCInputProfile::removeColor(uchar value)
     m_colorTable.remove(value);
 }
 
-QMap<uchar, QPair<QString, QColor> > QLCInputProfile::colorTable()
+QMap<uchar, QPair<QString, QColor> > QLCInputProfile::colorTable() const
 {
     return m_colorTable;
 }
@@ -401,7 +401,7 @@ void QLCInputProfile::removeMidiChannel(uchar channel)
     m_midiChannelTable.remove(channel);
 }
 
-QMap<uchar, QString> QLCInputProfile::midiChannelTable()
+QMap<uchar, QString> QLCInputProfile::midiChannelTable() const
 {
     return m_midiChannelTable;
 }

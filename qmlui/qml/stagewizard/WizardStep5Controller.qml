@@ -366,8 +366,8 @@ Item
                 Layout.fillWidth: true
                 rowEnabled: optionsCol.hasCtrl && mapRow.checked
                 checked: stageWizard ? stageWizard.mapColors : true
-                title: qsTr("Match LED colours to button colours")
-                body: qsTr("For controllers whose input profile has a colour table, each colour button lights its pad in the nearest matching colour. Ignored on controllers without colour LEDs.")
+                title: qsTr("Light the pads with the colors of the buttons")
+                body: qsTr("For controllers with color LEDs (e.g. APC Mini mk2, Launchpad), each pad has the color of its button and blinks when this is active. The effect can be changed in the properties of the Virtual Console page.")
                 onToggled: function(value) { stageWizard.mapColors = value }
             }
 

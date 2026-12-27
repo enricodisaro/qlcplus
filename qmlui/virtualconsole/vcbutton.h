@@ -26,6 +26,8 @@
 
 class FunctionParent;
 
+class VirtualConsole;
+
 class VCButton : public VCWidget
 {
     Q_OBJECT
@@ -230,6 +232,15 @@ protected:
 public:
     /** @reimp */
     void updateFeedback() override;
+
+private:
+    /** The Virtual Console this button belongs to, or nullptr */
+    VirtualConsole *virtualConsole() const;
+
+    /** Update the pads of the controllers as soon as the current changes are over */
+    void requestPadsRefresh();
+
+public:
 
 public slots:
     /** @reimp */

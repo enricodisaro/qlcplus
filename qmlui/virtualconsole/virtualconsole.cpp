@@ -19,6 +19,7 @@
 
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
+#include <QCoreApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -27,7 +28,9 @@
 
 #include "virtualconsole.h"
 #include "contextmanager.h"
+#include "qlcinputprofile.h"
 #include "qlcinputchannel.h"
+#include "qlcinputsource.h"
 #include "vcaudiotriggers.h"
 #include "vcanimation.h"
 #include "vcspeeddial.h"
@@ -60,6 +63,10 @@
 #define KXMLQLCVCPropertiesInputUniverse    QStringLiteral("Universe")
 #define KXMLQLCVCPropertiesInputChannel     QStringLiteral("Channel")
 
+#define KXMLQLCVCPropertiesPadColors        QStringLiteral("PadColors")
+#define KXMLQLCVCPropertiesPadColorsEnabled QStringLiteral("Enabled")
+#define KXMLQLCVCPropertiesPadColorsEffect  QStringLiteral("Effect")
+
 #define DEFAULT_VC_PAGES_NUMBER 4
 
 VirtualConsole::VirtualConsole(QQuickView *view, Doc *doc,
@@ -79,6 +86,8 @@ VirtualConsole::VirtualConsole(QQuickView *view, Doc *doc,
     , m_inputChannelsTree(nullptr)
     , m_autoDetectionKey(QKeySequence())
     , m_autoDetectionKeyId(UINT_MAX)
+    , m_padColorsEnabled(true)
+    , m_padColorsEffect(PadColors::Blinking)
 {
     Q_ASSERT(doc != nullptr);
 
@@ -114,6 +123,23 @@ VirtualConsole::VirtualConsole(QQuickView *view, Doc *doc,
 
     connect(m_doc->inputOutputMap(), SIGNAL(inputValueChanged(quint32,quint32,uchar,QString)),
             this, SLOT(slotInputValueChanged(quint32,quint32,uchar)));
+
+    /* A single refresh is enough for all the changes made in a row */
+    m_padsRefreshTimer.setSingleShot(true);
+    m_padsRefreshTimer.setInterval(20);
+    connect(&m_padsRefreshTimer, &QTimer::timeout, this, &VirtualConsole::slotRefreshPads);
+
+    /* Light the pads when a controller, or its profile, is set up later */
+    connect(m_doc->inputOutputMap(), &InputOutputMap::profileChanged,
+            this, &VirtualConsole::schedulePadsRefresh);
+    connect(m_doc->inputOutputMap(), &InputOutputMap::pluginConfigurationChanged,
+            this, &VirtualConsole::schedulePadsRefresh);
+    connect(m_doc->inputOutputMap(), &InputOutputMap::universeAdded,
+            this, &VirtualConsole::schedulePadsRefresh);
+    if (qApp != nullptr)
+        connect(qApp, &QCoreApplication::aboutToQuit, this, &VirtualConsole::turnOffPads);
+
+    schedulePadsRefresh();
 }
 
 qreal VirtualConsole::pixelDensity() const
@@ -138,6 +164,11 @@ void VirtualConsole::resetContents()
     int pageIndex = 0;
     resetWidgetSelection();
     setEditMode(false);
+
+    /* do it now, since the controllers are about to be unpatched */
+    turnOffPads();
+    setPadColorsEnabled(true);
+    setPadColorsEffect(PadColors::Blinking);
 
     foreach (VCPage *page, m_pages)
     {
@@ -426,6 +457,7 @@ void VirtualConsole::deletePage(int index)
     if (index <= m_selectedPage && m_selectedPage > 0)
     {
         m_selectedPage--;
+        schedulePadsRefresh();
         emit selectedPageChanged(m_selectedPage);
     }
 }
@@ -505,6 +537,7 @@ void VirtualConsole::setSelectedPage(int selectedPage)
     resetWidgetSelection();
 
     m_selectedPage = selectedPage;
+    schedulePadsRefresh();
     emit selectedPageChanged(selectedPage);
     if (m_editMode)
         emit selectedWidgetChanged();
@@ -1009,6 +1042,8 @@ void VirtualConsole::deleteVCWidgets(QVariantList IDList)
         delete w;
     }
 
+    schedulePadsRefresh();
+
     /* the widgets that are still selected keep their selection */
     emit selectedWidgetChanged();
     emit selectedWidgetsCountChanged();
@@ -1466,6 +1501,182 @@ void VirtualConsole::slotInputValueChanged(quint32 universe, quint32 channel, uc
 }
 
 /*********************************************************************
+ * Controller pads
+ *********************************************************************/
+
+bool VirtualConsole::padColorsEnabled() const
+{
+    return m_padColorsEnabled;
+}
+
+void VirtualConsole::setPadColorsEnabled(bool enable)
+{
+    if (m_padColorsEnabled == enable)
+        return;
+
+    /* light the pads as requested by the profile from now on */
+    turnOffPads();
+    m_padColorsEnabled = enable;
+    m_doc->setModified();
+    schedulePadsRefresh();
+
+    emit padColorsEnabledChanged();
+}
+
+int VirtualConsole::padColorsEffect() const
+{
+    return m_padColorsEffect;
+}
+
+void VirtualConsole::setPadColorsEffect(int effect)
+{
+    if (m_padColorsEffect == effect || effect < PadColors::Blinking || effect > PadColors::Steady)
+        return;
+
+    m_padColorsEffect = effect;
+    m_doc->setModified();
+    schedulePadsRefresh();
+
+    emit padColorsEffectChanged();
+}
+
+bool VirtualConsole::hasCustomFeedback(const QLCInputSource *source, const QLCInputProfile *profile,
+                                       const QLCInputChannel *channel) const
+{
+    /* Before the profile is known, a source has the default values.
+     * After that, it has the ones of the profile */
+    const uchar lower = source->feedbackValue(QLCInputFeedback::LowerValue);
+    const uchar upper = source->feedbackValue(QLCInputFeedback::UpperValue);
+    const uchar monitor = source->feedbackValue(QLCInputFeedback::MonitorValue);
+
+    if ((lower != 0 && lower != channel->lowerValue()) ||
+        (upper != UCHAR_MAX && upper != channel->upperValue()) ||
+        (monitor != UCHAR_MAX && monitor != channel->upperValue()))
+            return true;
+
+    const QVariant profileParams = profile->channelExtraParams(channel);
+    for (QLCInputFeedback::FeedbackType type : { QLCInputFeedback::LowerValue,
+                                                 QLCInputFeedback::UpperValue,
+                                                 QLCInputFeedback::MonitorValue })
+    {
+        const QVariant params = source->feedbackExtraParams(type);
+        if (params.isValid() && params.toInt() != -1 && params.toInt() != profileParams.toInt())
+            return true;
+    }
+
+    return false;
+}
+
+static bool isDescendant(const QObject *object, const QObject *ancestor)
+{
+    while (object != nullptr && object != ancestor)
+        object = object->parent();
+    return object != nullptr;
+}
+
+bool VirtualConsole::updatePads(VCButton *button, quint32 controlID)
+{
+    InputOutputMap *ioMap = m_doc->inputOutputMap();
+    VCPage *currentPage = page(m_selectedPage);
+    bool handled = false;
+
+    if (m_padColorsEnabled == false)
+        return false;
+
+    for (const QSharedPointer<QLCInputSource> &source : button->inputSources())
+    {
+        if (source->id() != controlID)
+            continue;
+
+        const quint32 universe = source->universe();
+        const quint32 channel = source->channel() & 0x0000FFFF;
+
+        InputPatch *patch = ioMap->inputPatch(universe);
+        const QLCInputProfile *profile = patch != nullptr ? patch->profile() : nullptr;
+        const QLCInputChannel *ich = profile != nullptr ? profile->channel(channel) : nullptr;
+        if (PadColors::isSupported(profile, ich) == false)
+            continue;
+
+        const bool custom = hasCustomFeedback(source.data(), profile, ich);
+        if (custom == false)
+            handled = true;
+
+        /* A controller shows the current page only, and the
+         * same pad can be used by many buttons on other pages */
+        if (currentPage == nullptr || isDescendant(button, currentPage) == false ||
+            currentPage->isEffectivelyVisible(button) == false)
+                continue;
+
+        const PadColors::PadState off = PadColors::Off;
+        const PadColors::Effect effect = PadColors::Effect(m_padColorsEffect);
+        m_litPads.insert(qMakePair(universe, channel),
+                         PadColors::feedback(profile, ich, QColor(), off, effect));
+
+        /* the choices of the user come first */
+        if (custom)
+            continue;
+
+        PadColors::PadState state = PadColors::Inactive;
+        if (button->isDisabled())
+            state = PadColors::Off;
+        else if (button->state() == VCButton::Active)
+            state = PadColors::Active;
+        else if (button->state() == VCButton::Monitoring)
+            state = PadColors::Monitoring;
+
+        const PadColors::Feedback fb = PadColors::feedback(profile, ich, button->backgroundColor(),
+                                                           state, effect);
+        ioMap->sendFeedBack(universe, channel, fb.value, fb.params);
+    }
+
+    return handled;
+}
+
+void VirtualConsole::schedulePadsRefresh()
+{
+    m_padsRefreshTimer.start();
+}
+
+void VirtualConsole::slotRefreshPads()
+{
+    /* the feedback line of a controller can be patched at any time */
+    for (Universe *universe : m_doc->inputOutputMap()->universes())
+        connect(universe, SIGNAL(hasFeedbackChanged()),
+                this, SLOT(schedulePadsRefresh()), Qt::UniqueConnection);
+
+    const LitPads oldPads = m_litPads;
+    m_litPads.clear();
+
+    VCPage *currentPage = page(m_selectedPage);
+    if (currentPage != nullptr)
+    {
+        for (VCWidget *widget : currentPage->children(true))
+        {
+            if (widget != nullptr && widget->type() == VCWidget::ButtonWidget)
+                widget->updateFeedback();
+        }
+    }
+
+    /* turn off the pads that are no longer in use */
+    for (auto it = oldPads.constBegin(); it != oldPads.constEnd(); ++it)
+    {
+        if (m_litPads.contains(it.key()) == false)
+            m_doc->inputOutputMap()->sendFeedBack(it.key().first, it.key().second,
+                                                  it.value().value, it.value().params);
+    }
+}
+
+void VirtualConsole::turnOffPads()
+{
+    m_padsRefreshTimer.stop();
+
+    for (auto it = m_litPads.constBegin(); it != m_litPads.constEnd(); ++it)
+        m_doc->inputOutputMap()->sendFeedBack(it.key().first, it.key().second,
+                                              it.value().value, it.value().params);
+    m_litPads.clear();
+}
+
+/*********************************************************************
  * Keyboard input
  *********************************************************************/
 
@@ -1742,6 +1953,16 @@ bool VirtualConsole::loadPropertiesXML(QXmlStreamReader &root)
                 root.skipCurrentElement();
             }
         }
+        else if (root.name() == KXMLQLCVCPropertiesPadColors)
+        {
+            QXmlStreamAttributes attrs = root.attributes();
+
+            if (attrs.hasAttribute(KXMLQLCVCPropertiesPadColorsEnabled))
+                setPadColorsEnabled(attrs.value(KXMLQLCVCPropertiesPadColorsEnabled).toString() != KXMLQLCFalse);
+            if (attrs.hasAttribute(KXMLQLCVCPropertiesPadColorsEffect))
+                setPadColorsEffect(attrs.value(KXMLQLCVCPropertiesPadColorsEffect).toInt());
+            root.skipCurrentElement();
+        }
         else
         {
             qWarning() << Q_FUNC_INFO << "Unknown Virtual Console property tag:"
@@ -1790,6 +2011,16 @@ bool VirtualConsole::saveXML(QXmlStreamWriter *doc) const
 
     /* Properties */
     //m_properties.saveXML(doc);
+    if (m_padColorsEnabled == false || m_padColorsEffect != PadColors::Blinking)
+    {
+        doc->writeStartElement(KXMLQLCVCProperties);
+        doc->writeStartElement(KXMLQLCVCPropertiesPadColors);
+        doc->writeAttribute(KXMLQLCVCPropertiesPadColorsEnabled,
+                            m_padColorsEnabled ? KXMLQLCTrue : KXMLQLCFalse);
+        doc->writeAttribute(KXMLQLCVCPropertiesPadColorsEffect, QString::number(m_padColorsEffect));
+        doc->writeEndElement();
+        doc->writeEndElement();
+    }
 
     /* End the <VirtualConsole> tag */
     doc->writeEndElement();
@@ -1842,4 +2073,6 @@ void VirtualConsole::postLoad()
 
     /** Page input sources are mapped only now, so rebuild the page lookup */
     updatePageInputs();
+
+    schedulePadsRefresh();
 }

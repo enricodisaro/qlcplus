@@ -6228,6 +6228,18 @@ Auto: usa i BPM globali (%1)</translation>
         <source>%1 sequence(s)</source>
         <translation>%1 sequenza/e</translation>
     </message>
+    <message>
+        <source>Show</source>
+        <translation>Show</translation>
+    </message>
+    <message>
+        <source>A single page with all the controls</source>
+        <translation>Una sola pagina con tutti i comandi</translation>
+    </message>
+    <message>
+        <source>A single page, with a frame for all the groups and one for each of the %1 groups</source>
+        <translation>Una sola pagina, con un riquadro per tutti i gruppi e uno per ciascuno dei %1 gruppi</translation>
+    </message>
 </context>
 <context>
     <name>TimeEditTool</name>
@@ -7514,6 +7526,30 @@ Non c&apos;è abbastanza spazio o l&apos;universo di destinazione non è valido<
         <location filename="qml/virtualconsole/VCPageProperties.qml" line="166"/>
         <source>Are you sure you want to delete the selected page?</source>
         <translation>Sei sicuro di voler eliminare la pagina selezionata?</translation>
+    </message>
+    <message>
+        <source>Color the controller pads</source>
+        <translation>Colora i pad del controller</translation>
+    </message>
+    <message>
+        <source>Light the pads of the controllers (e.g. APC Mini mk2, Launchpad) with the colors of the buttons, on all the pages</source>
+        <translation>Accende i pad dei controller (es. APC Mini mk2, Launchpad) con i colori dei pulsanti, in tutte le pagine</translation>
+    </message>
+    <message>
+        <source>Active pads</source>
+        <translation>Pad attivi</translation>
+    </message>
+    <message>
+        <source>Blinking</source>
+        <translation>Lampeggianti</translation>
+    </message>
+    <message>
+        <source>Pulsing</source>
+        <translation>In dissolvenza</translation>
+    </message>
+    <message>
+        <source>Brighter</source>
+        <translation>Più luminosi</translation>
     </message>
 </context>
 <context>
@@ -9369,6 +9405,14 @@ sull&apos;oggetto per popolare questa lista</translation>
         <location filename="qml/stagewizard/WizardStep5Controller.qml" line="441"/>
         <source>Select a controller on the left to enable mapping, or continue without one — you can always use &apos;Auto Detect&apos; on any Virtual Console widget later.</source>
         <translation>Seleziona un controller a sinistra per abilitare la mappatura, o prosegui senza — potrai sempre usare &apos;Rilevamento automatico&apos; su qualsiasi widget della Console Virtuale in seguito.</translation>
+    </message>
+    <message>
+        <source>Light the pads with the colors of the buttons</source>
+        <translation>Accendi i pad con i colori dei pulsanti</translation>
+    </message>
+    <message>
+        <source>For controllers with color LEDs (e.g. APC Mini mk2, Launchpad), each pad has the color of its button and blinks when this is active. The effect can be changed in the properties of the Virtual Console page.</source>
+        <translation>Per i controller con LED colorati (es. APC Mini mk2, Launchpad), ogni pad ha il colore del suo pulsante e lampeggia quando è attivo. L'effetto si può cambiare nelle proprietà della pagina della Console Virtuale.</translation>
     </message>
 </context>
 <context>

@@ -998,8 +998,9 @@ QVariant StageWizard::summaryModel() const
         m["section"] = tr("Virtual Console");
         int vcGroups = 0;
         for (const FixtureGroupEntry &g : m_groups)
-            if (!g.fixtureIDs.isEmpty()) vcGroups++;
-        m["detail"]  = tr("1 main page + %1 group frame(s)").arg(vcGroups);
+            if (g.selected && !g.fixtureIDs.isEmpty()) vcGroups++;
+        m["detail"]  = vcGroups > 1 ? tr("A single page, with a frame for all the groups and one for each of the %1 groups").arg(vcGroups)
+                                    : tr("A single page with all the controls");
         list.append(m);
     }
     {
@@ -1181,7 +1182,7 @@ void StageWizard::createFixtureGroups()
 
     // Build the synthetic "All Groups" aggregate: a real FixtureGroup holding
     // every selected fixture, plus the union of capability flags. It backs the
-    // master frame's page 0 so the user can drive all groups at once.
+    // first section of the VC so the user can drive all groups at once.
     m_hasAllGroups = false;
     m_allGroups = FixtureGroupEntry();
     m_allGroups.name        = tr("All Groups");
@@ -1279,7 +1280,7 @@ void StageWizard::generate()
     }
 
     // "All Groups" aggregate: same function set spanning every selected fixture,
-    // so page 0 of the master frame drives all groups at once.
+    // so the first section of the VC drives all groups at once.
     if (m_hasAllGroups)
         generateGroupFunctions(m_allGroups);
 

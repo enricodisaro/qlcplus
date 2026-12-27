@@ -953,6 +953,10 @@ void VCFrame::setCurrentPage(int pageNum)
 
     updateFeedback();
 
+    // turn off the pads used only by the page that has just been left
+    if (m_vc != nullptr)
+        m_vc->schedulePadsRefresh();
+
     setDocModified();
     emit currentPageChanged(m_currentPage);
 }

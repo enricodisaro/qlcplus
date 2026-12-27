@@ -24,10 +24,13 @@
 #include <QObject>
 #include <QFont>
 #include <QHash>
+#include <QTimer>
+#include <QPair>
 
 #include "previewcontext.h"
 #include "vcwidget.h"
 #include "vcpage.h"
+#include "padcolors.h"
 
 class QXmlStreamReader;
 class QXmlStreamWriter;
@@ -35,6 +38,9 @@ class QLCInputSource;
 class ContextManager;
 class TreeModel;
 class VCFrame;
+class VCButton;
+class QLCInputProfile;
+class QLCInputChannel;
 class Doc;
 
 #define KXMLQLCVirtualConsole QStringLiteral("VirtualConsole")
@@ -51,6 +57,8 @@ class VirtualConsole final : public PreviewContext
     Q_PROPERTY(VCWidget *selectedWidget READ selectedWidget NOTIFY selectedWidgetChanged)
     Q_PROPERTY(int selectedWidgetsCount READ selectedWidgetsCount NOTIFY selectedWidgetsCountChanged)
     Q_PROPERTY(int clipboardItemsCount READ clipboardItemsCount NOTIFY clipboardItemsCountChanged)
+    Q_PROPERTY(bool padColorsEnabled READ padColorsEnabled WRITE setPadColorsEnabled NOTIFY padColorsEnabledChanged)
+    Q_PROPERTY(int padColorsEffect READ padColorsEffect WRITE setPadColorsEffect NOTIFY padColorsEffectChanged)
 
 public:
     VirtualConsole(QQuickView *view, Doc *doc, ContextManager *ctxManager, QObject *parent = 0);
@@ -380,6 +388,53 @@ public:
 protected:
     QKeySequence m_autoDetectionKey;
     quint32 m_autoDetectionKeyId;
+
+    /*********************************************************************
+     * Controller pads
+     *********************************************************************/
+public:
+    /** Get/Set if the pads of the controllers show the colors of the buttons
+     *  they are bound to. This applies only to the controllers whose input profile
+     *  has a color table, and to the buttons without a custom feedback */
+    bool padColorsEnabled() const;
+    void setPadColorsEnabled(bool enable);
+
+    /** Get/Set how the active buttons are highlighted. See PadColors::Effect */
+    int padColorsEffect() const;
+    void setPadColorsEffect(int effect);
+
+    /** Light the pads bound to the control $controlID of $button, if this is currently
+     *  displayed. Return false if $button has to send its feedback on its own */
+    bool updatePads(VCButton *button, quint32 controlID);
+
+public slots:
+    /** Update all the pads as soon as the control returns to the event loop */
+    void schedulePadsRefresh();
+
+    /** Turn off all the pads which have been lit */
+    void turnOffPads();
+
+protected slots:
+    void slotRefreshPads();
+
+signals:
+    void padColorsEnabledChanged();
+    void padColorsEffectChanged();
+
+private:
+    /** Return true if the user has manually set the feedback of $source */
+    bool hasCustomFeedback(const QLCInputSource *source, const QLCInputProfile *profile,
+                           const QLCInputChannel *channel) const;
+
+private:
+    bool m_padColorsEnabled;
+    int m_padColorsEffect;
+    QTimer m_padsRefreshTimer;
+
+    /** The pads in use on the current page, as universe and
+     *  channel, with the feedback needed to turn them off */
+    typedef QHash<QPair<quint32, quint32>, PadColors::Feedback> LitPads;
+    LitPads m_litPads;
 
     /*********************************************************************
      * Load & Save

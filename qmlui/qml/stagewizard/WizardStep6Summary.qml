@@ -234,8 +234,8 @@ Item
                 color: "#AAAACC"
             }
 
-            // Schematic mockup of the actual VC layout: ONE multipage frame with
-            // an "All Groups" page (index 0) plus one page per selected group.
+            // Schematic mockup of the actual VC layout: a frame with the general
+            // controls, and then one per group, all on the same page.
             Rectangle
             {
                 id: vcMock
@@ -246,184 +246,170 @@ Item
                 border.color: "#2A2A44"
                 clip: true
 
-                // Selected groups (page 1..N). Page 0 is the "All Groups" master.
-                readonly property var groups: stageWizard ? stageWizard.fixtureRoleModel : []
-                // Currently previewed page: 0 = All Groups, 1..N = a group.
-                property int previewPage: 0
-                readonly property var pageData: previewPage === 0
-                    ? ({ name: qsTr("All Groups"),
-                         hasRGB: true, hasDimmer: true,
-                         hasMovement: groupsAnyMovement(), all: true })
-                    : (groups[previewPage - 1] || ({}))
-
-                function groupsAnyMovement()
+                readonly property var sections:
                 {
+                    let groups = stageWizard ? stageWizard.fixtureRoleModel : []
+                    let list = []
+                    let any = { name: qsTr("All Groups"), hasRGB: false, hasDimmer: false, hasMovement: false }
                     for (let i = 0; i < groups.length; ++i)
-                        if (groups[i].hasMovement) return true
-                    return false
+                    {
+                        list.push(groups[i])
+                        any.hasRGB = any.hasRGB || groups[i].hasRGB
+                        any.hasDimmer = any.hasDimmer || groups[i].hasDimmer
+                        any.hasMovement = any.hasMovement || groups[i].hasMovement
+                    }
+                    if (list.length > 1)
+                        list.unshift(any)
+                    return list
                 }
 
-                Column
+                Flickable
                 {
                     anchors.fill: parent
                     anchors.margins: 10
-                    spacing: 8
+                    contentHeight: mockColumn.height
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
 
-                    // ── Frame caption ────────────────────────────────────────
-                    Text
-                    {
-                        text: qsTr("🎛  Show Wizard  ·  multipage frame")
-                        font.family: UISettings.robotoFontName
-                        font.pixelSize: UISettings.textSizeDefault * 0.78
-                        font.bold: true
-                        color: "#7777AA"
-                    }
-
-                    // ── Page-switch tabs (flash buttons): All Groups + each grp,
-                    //    with Blackout pinned to the right-hand corner ─────────
-                    Item
-                    {
-                        width: parent.width
-                        height: Math.max(pageTabs.height, blackoutBtn.height)
-
-                        Flow
-                        {
-                            id: pageTabs
-                            width: parent.width - blackoutBtn.width - 6
-                            spacing: 6
-
-                            VCPreviewButton
-                            {
-                                label: qsTr("All Groups")
-                                highlighted: vcMock.previewPage === 0
-                                MouseArea { anchors.fill: parent; onClicked: vcMock.previewPage = 0 }
-                            }
-
-                            Repeater
-                            {
-                                model: vcMock.groups
-                                VCPreviewButton
-                                {
-                                    label: modelData.name
-                                    highlighted: vcMock.previewPage === (index + 1)
-                                    MouseArea { anchors.fill: parent; onClicked: vcMock.previewPage = index + 1 }
-                                }
-                            }
-                        }
-
-                        VCPreviewButton
-                        {
-                            id: blackoutBtn
-                            anchors.right: parent.right
-                            label: qsTr("Blackout")
-                        }
-                    }
-
-                    // Separator
-                    Rectangle { width: parent.width; height: 1; color: "#1A1A30" }
-
-                    // ── Current page body ────────────────────────────────────
                     Column
                     {
+                        id: mockColumn
                         width: parent.width
                         spacing: 8
 
-                        Text
-                        {
-                            text: (vcMock.pageData.all ? "◉ " : "▸ ") +
-                                  (vcMock.pageData.name || "")
-                            font.family: UISettings.robotoFontName
-                            font.pixelSize: UISettings.textSizeDefault * 0.8
-                            font.bold: true
-                            color: vcMock.pageData.all ? "#E9C046" : "#AAAACC"
-                        }
-
-                        // Intensity slider + XY pad
-                        Row
-                        {
-                            spacing: 8
-                            visible: vcMock.pageData.hasDimmer || vcMock.pageData.hasRGB
-
-                            // Intensity slider (Level mode)
-                            Rectangle
-                            {
-                                width: 16; height: 64
-                                radius: 6; color: "#0A0A1A"
-                                border.color: "#222244"
-                                Rectangle
-                                {
-                                    anchors.bottom: parent.bottom
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 10; height: parent.height * 0.7
-                                    radius: 4; color: "#E94560"
-                                }
-                            }
-
-                            // XY pad (movers only)
-                            Rectangle
-                            {
-                                visible: vcMock.pageData.hasMovement
-                                width: 64; height: 64
-                                radius: 4; color: "#0A0A1A"
-                                border.color: "#222244"
-                                Rectangle
-                                {
-                                    width: 10; height: 10
-                                    radius: 5; color: "#E94560"
-                                    x: 27; y: 27
-                                }
-                            }
-
-                            // Color buttons (background = scene colour)
-                            Grid
-                            {
-                                visible: vcMock.pageData.hasRGB
-                                columns: 4
-                                spacing: 4
-                                Repeater
-                                {
-                                    model: ["#FF0000","#00FF00","#0000FF","#00FFFF",
-                                            "#FF00FF","#FFFF00","#FFFFFF"]
-                                    Rectangle
-                                    {
-                                        width: 14; height: 14
-                                        radius: 3; color: modelData
-                                        border.color: "#222244"
-                                    }
-                                }
-                            }
-                        }
-
-                        // Effect / blinder buttons
+                        // ── General controls ─────────────────────────────────
                         Flow
                         {
                             width: parent.width
-                            spacing: 4
+                            spacing: 6
                             Repeater
                             {
-                                model: vcMock.pageData.hasMovement ? 5 : 2
-                                Rectangle
-                                {
-                                    width: 30; height: 14
-                                    radius: 3; color: "#1A1A2A"
-                                    border.color: "#333355"
-                                }
+                                model: [qsTr("Blackout"), qsTr("Ambient"), qsTr("Blinder")]
+                                VCPreviewButton { label: modelData }
                             }
                         }
-                    }
 
-                    // Separator
-                    Rectangle { width: parent.width; height: 1; color: "#1A1A30" }
-
-                    // ── Shared show-cue row (present on every page) ───────────
-                    Flow
-                    {
-                        width: parent.width
-                        spacing: 6
-                        Repeater
+                        // ── One frame per group ──────────────────────────────
+                        Flow
                         {
-                            model: [qsTr("Ambient"), qsTr("Blinder")]
-                            VCPreviewButton { label: modelData }
+                            width: parent.width
+                            spacing: 8
+
+                            Repeater
+                            {
+                                model: vcMock.sections
+
+                                Rectangle
+                                {
+                                    id: sectionBox
+                                    property var section: modelData
+                                    width: sectionCol.width + 16
+                                    height: sectionCol.height + 16
+                                    radius: 6
+                                    color: "#10101E"
+                                    border.color: "#333355"
+
+                                    Column
+                                    {
+                                        id: sectionCol
+                                        x: 8
+                                        y: 8
+                                        spacing: 6
+
+                                        Text
+                                        {
+                                            text: sectionBox.section.name
+                                            font.family: UISettings.robotoFontName
+                                            font.pixelSize: UISettings.textSizeDefault * 0.8
+                                            font.bold: true
+                                            color: "#AAAACC"
+                                        }
+
+                                        Row
+                                        {
+                                            spacing: 8
+
+                                            // Intensity slider
+                                            Rectangle
+                                            {
+                                                visible: sectionBox.section.hasDimmer || sectionBox.section.hasRGB
+                                                width: 16
+                                                height: 50
+                                                radius: 6
+                                                color: "#0A0A1A"
+                                                border.color: "#222244"
+                                                Rectangle
+                                                {
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    width: 10
+                                                    height: parent.height * 0.7
+                                                    radius: 4
+                                                    color: "#E94560"
+                                                }
+                                            }
+
+                                            // XY pad (movers only)
+                                            Rectangle
+                                            {
+                                                visible: sectionBox.section.hasMovement
+                                                width: 50
+                                                height: 50
+                                                radius: 4
+                                                color: "#0A0A1A"
+                                                border.color: "#222244"
+                                                Rectangle
+                                                {
+                                                    anchors.centerIn: parent
+                                                    width: 10
+                                                    height: 10
+                                                    radius: 5
+                                                    color: "#E94560"
+                                                }
+                                            }
+
+                                            // Color buttons
+                                            Grid
+                                            {
+                                                visible: sectionBox.section.hasRGB
+                                                columns: 5
+                                                spacing: 4
+                                                Repeater
+                                                {
+                                                    model: [ "#FF0000", "#00FF00", "#0000FF", "#00FFFF", "#FF00FF",
+                                                             "#FFFF00", "#FFBF00", "#BFFF00", "#FFFFFF" ]
+                                                    Rectangle
+                                                    {
+                                                        width: 14
+                                                        height: 14
+                                                        radius: 3
+                                                        color: modelData
+                                                        border.color: "#222244"
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Effect buttons
+                                        Row
+                                        {
+                                            spacing: 4
+                                            Repeater
+                                            {
+                                                model: 4
+                                                Rectangle
+                                                {
+                                                    width: 24
+                                                    height: 14
+                                                    radius: 3
+                                                    color: "#1A1A2A"
+                                                    border.color: "#444466"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

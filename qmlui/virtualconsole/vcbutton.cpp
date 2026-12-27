@@ -22,6 +22,7 @@
 
 #include "chaseraction.h"
 #include "qlcmacros.h"
+#include "virtualconsole.h"
 #include "vcbutton.h"
 #include "chaser.h"
 #include "tardis.h"
@@ -64,6 +65,11 @@ VCButton::VCButton(Doc *doc, QObject *parent)
     setType(VCWidget::ButtonWidget);
 
     registerExternalControl(INPUT_PRESSURE_ID, tr("Pressure"), true);
+
+    /* Keep the pad of a controller in sync with the button */
+    connect(this, &VCWidget::backgroundColorChanged, this, [this]() { updateFeedback(); });
+    connect(this, &VCWidget::inputSourcesListChanged, this, &VCButton::requestPadsRefresh);
+    connect(this, &VCWidget::disabledStateChanged, this, &VCButton::requestPadsRefresh);
 }
 
 VCButton::~VCButton()
@@ -377,6 +383,9 @@ void VCButton::setVisible(bool isVisible)
     if (isVisible == false && actionType() == Flash && state() == Active)
         requestStateChange(false);
 
+    if (isVisible != this->isVisible())
+        requestPadsRefresh();
+
     VCWidget::setVisible(isVisible);
 }
 
@@ -569,8 +578,31 @@ void VCButton::setStartupIntensity(qreal fraction)
  * External input
  *********************************************************************/
 
+VirtualConsole *VCButton::virtualConsole() const
+{
+    for (QObject *obj = parent(); obj != nullptr; obj = obj->parent())
+    {
+        VirtualConsole *vc = qobject_cast<VirtualConsole *>(obj);
+        if (vc != nullptr)
+            return vc;
+    }
+
+    return nullptr;
+}
+
+void VCButton::requestPadsRefresh()
+{
+    VirtualConsole *vc = virtualConsole();
+    if (vc != nullptr)
+        vc->schedulePadsRefresh();
+}
+
 void VCButton::updateFeedback()
 {
+    VirtualConsole *vc = m_inputSources.isEmpty() ? nullptr : virtualConsole();
+    if (vc != nullptr && vc->updatePads(this, INPUT_PRESSURE_ID))
+        return;
+
     if (m_state == Inactive)
         sendFeedback(0, INPUT_PRESSURE_ID, VCWidget::LowerValue);
     else if (m_state == Monitoring)

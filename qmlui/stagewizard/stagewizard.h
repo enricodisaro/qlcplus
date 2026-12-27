@@ -547,18 +547,11 @@ private:
         QString name;       ///< Profile channel name (for logging/preview)
     };
 
-    /** The role a VC widget plays, which decides WHERE on the controller it
-     *  lands. On a grid surface each role owns a horizontal band of rows, so a
-     *  given kind of control always sits in the same place no matter which page
-     *  is showing — that spatial stability is the whole point of mapping to a
-     *  grid rather than handing out channels in creation order. */
-    enum CtrlRole
+    /** The buttons of a section (that is, a group) of the VC, by kind */
+    struct CtrlSection
     {
-        CtrlRolePageTab,    ///< Frame page selector (shared across pages)
-        CtrlRoleColor,      ///< Colour / colour-wheel swatch
-        CtrlRoleEffect,     ///< Movement, shutter, strobe, blinder …
-        CtrlRoleShowCue,    ///< Blackout / Open / Close / Ambient … (shared)
-        CtrlRoleCount
+        QList<VCWidget *> colors;
+        QList<VCWidget *> effects;
     };
 
     /** How the wizard understood the patched controller. */
@@ -593,32 +586,20 @@ private:
         }
     };
 
-    /** A contiguous band of grid rows reserved for one role, plus the cursor
-     *  tracking how far into it we have allocated. */
-    struct CtrlBand
-    {
-        int firstRow = 0;
-        int rowCount = 0;
-        int nextCell = 0;   ///< Running index within the band, row-major
-    };
-
     /** Everything the mapper knows about the patched controller: the grid (when
-     *  one was recognised), the per-role bands, and the leftover pools. */
+     *  one was recognised), and the leftover pools. */
     struct CtrlSurface
     {
         CtrlSurfaceKind kind = CtrlSurfaceNone;
 
         CtrlGrid grid;
-        CtrlBand bands[CtrlRoleCount];
 
         /// Buttons that are NOT grid cells (Shift, Scene launch, arrows, …).
-        /// Used as overflow once a role's band is full.
+        /// Used as overflow once the grid is full.
         QList<CtrlChannel> aux;
-        int nextAux = 0;
 
         /// Buttons in plain creation order — CtrlSurfaceLinear only.
         QList<CtrlChannel> buttons;
-        int nextButton = 0;
 
         QList<CtrlChannel> faders;
         int nextFader = 0;
@@ -629,7 +610,7 @@ private:
 
     /** Inspect the profile patched on m_ctrlUniverse and decide how to lay the
      *  VC out on it: recognise a pad grid from the channel names, split the
-     *  non-grid buttons into the aux pool, and reserve a row band per role.
+     *  non-grid buttons into the aux pool, and collect the faders.
      *  With no profile, falls back to a synthetic linear layout so a bare
      *  MIDI/OSC patch still gets a usable mapping. */
     void buildControllerSurface(CtrlSurface &surface) const;
@@ -639,33 +620,27 @@ private:
     static bool parseControllerGrid(const QLCInputProfile *profile,
                                     CtrlGrid &grid, QList<CtrlChannel> &aux);
 
-    /** Reserve a band of rows per role, sized for the layout the VC generator
-     *  is about to build ($pageCount pages, $colorRows rows of swatches). */
-    static void assignControllerBands(CtrlSurface &surface, int pageCount,
-                                      int colorRows);
+    /** Choose the channels for $cues general buttons, and for the colors and effects
+     *  (in this order) of each one of $sections. On a grid, they follow the layout of
+     *  the VC as long as there's room. The result has the cues first, then the colors
+     *  and the effects of each section. A list is shorter than requested when
+     *  the controller has no more buttons. */
+    static QList<QList<quint32>> planButtons(const CtrlSurface &surface, int cues,
+                                             const QList<QPair<int, int>> &sections);
 
-    /** Take the next channel for $role. On a grid this walks the role's band
-     *  left-to-right / top-to-bottom and spills into the aux pool when full;
-     *  otherwise it just pops the linear button pool. Returns false when
-     *  everything is exhausted. */
-    bool nextRoleChannel(CtrlSurface &surface, CtrlRole role,
-                         quint32 &channel) const;
+    /** Pair the given VC buttons with the channels chosen by planButtons() */
+    static QList<QPair<VCWidget *, quint32>> assignButtons(const CtrlSurface &surface,
+                                                           const QList<VCWidget *> &cues,
+                                                           const QList<CtrlSection> &sections);
 
     /** Take the next free fader channel. Returns false when exhausted. */
     bool nextFaderChannel(CtrlSurface &surface, quint32 &channel) const;
 
-    /** Attach a controller input source to $widget's control $controlID, and
-     *  apply feedback / colour feedback when enabled. $color is the widget's
-     *  background colour, matched against the profile's colour table. */
-    void mapWidgetControl(VCWidget *widget, quint8 controlID, quint32 channel,
-                          const QColor &color = QColor());
+    /** Attach a controller input source to $widget's control $controlID */
+    void mapWidgetControl(VCWidget *widget, quint8 controlID, quint32 channel);
 
     /** Input profile currently patched on m_ctrlUniverse, or nullptr. */
     QLCInputProfile *controllerProfile() const;
-
-    /** Colour-table value of the entry closest to $color, or -1 when the
-     *  profile has no colour table. */
-    int closestProfileColor(const QColor &color) const;
 
     /** Enable the feedback (output) patch on the controller's universe, so LED
      *  / motor-fader feedback actually reaches the device. */
@@ -676,22 +651,6 @@ private:
     /** Return the first empty VC page; if all pages have widgets, add and
      *  return a new one. */
     VCPage *pickTargetPage();
-
-    // ── Multipage master frame: loopback page switching ─────────────────────
-    /** Set up page switching: find the first universe with no fixtures, patch it
-     *  to loopback OUTPUT (input on output+1), and add $pageCount generic
-     *  1-channel dimmers there — one per page. Fills $loopInUniverse and appends
-     *  the dimmer fixture ids to $bridgeFixtureIDs (page order). Returns false if
-     *  the loopback plugin is unavailable or patching fails. */
-    bool ensureLoopbackPatch(int pageCount, quint32 &loopInUniverse,
-                             QList<quint32> &bridgeFixtureIDs);
-
-    /** Generate the page-switch scenes, one per dimmer in $bridgeFixtureIDs.
-     *  Index 0 = "All Groups", 1..N = each selected group, in the same order
-     *  createVCLayout() assigns pages. Appends their ids to $outIDs. */
-    void generatePageSwitchScenes(const QList<quint32> &bridgeFixtureIDs,
-                                  const QList<const FixtureGroupEntry *> &pageGroups,
-                                  QList<quint32> &outIDs);
 
     /** Representative RGB of a wizard color scene, for a color button's
      *  background. Reads the scene's actual channel values. */
@@ -738,7 +697,7 @@ private:
 
     // Synthetic "All Groups" aggregate (union of all selected groups' fixtures
     // and capabilities), backed by a real FixtureGroup created at generation.
-    // Drives the master frame's page 0. Valid only while generating.
+    // Drives the first section of the VC. Valid only while generating.
     FixtureGroupEntry        m_allGroups;
     bool                     m_hasAllGroups = false;
 

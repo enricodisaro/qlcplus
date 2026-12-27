@@ -87,7 +87,8 @@ QVariant StageWizard::controllersModel() const
         if (ip == nullptr || !ip->isPatched())
             continue;
 
-        // The wizard patches Loopback itself for VC page switching; it is not a
+        // Loopback carries what QLC+ sends to itself (older versions of the wizard
+        // used it to switch pages); it is not a
         // controller and must never be offered as one.
         if (ip->pluginName() == QStringLiteral("Loopback"))
             continue;
@@ -222,57 +223,63 @@ QString StageWizard::controllerMappingPreview() const
     CtrlSurface surface;
     buildControllerSurface(surface);
 
-    // Estimate demand from the layout createVCLayout() will build. Kept in step
-    // with the VC generator: page tabs + show cues are shared across pages, and
-    // each group page adds its colours, effects, a fader and (movers only) a pad.
-    QList<const FixtureGroupEntry *> pageGroups;
+    // Estimate the demand of the layout that createVCLayout() will build:
+    // the functions don't exist yet, so count the ones to be generated.
+    QList<const FixtureGroupEntry *> sections;
     for (const FixtureGroupEntry &grp : m_groups)
         if (grp.selected && !grp.fixtureIDs.isEmpty())
-            pageGroups.append(&grp);
+            sections.append(&grp);
 
-    const int pageCount = pageGroups.count() + 1;   // + "All Groups"
-
-    int buttons = pageCount   // one page tab per page
-                + 3;          // Blackout (corner) + Ambient / Blinder cues
+    int buttons = 3;            // Blackout, Ambient and Blinder
     int faders  = 0;
-    int maxColors = 0;        // busiest page, which is what sizes the colour band
 
-    auto countPage = [&](const FixtureGroupEntry &grp)
+    auto countSection = [&](bool rgb, bool dimmer, bool movement, bool shutter)
     {
-        if (grp.hasDimmer || grp.hasRGB || grp.hasCMY)
-            faders++;                       // Intensity slider
-        if (grp.hasMovement)
+        if (rgb)
+            buttons += 9;       // colors
+        if (rgb || dimmer)
+            faders++;           // Intensity
+        if (movement)
         {
-            faders  += 2;                   // XY pad pan + tilt
-            buttons += 4;                   // Fly Out / Fly In / Centre / Circle
+            faders  += 2;       // XY pad pan + tilt
+            buttons += 1;       // Centre
         }
-        if (grp.hasShutter)
-            buttons += 3;                   // Open / Strobe Slow / Strobe Fast
+        if (shutter)
+            buttons += 3;       // Open / Strobe Slow / Strobe Fast
 
-        // Colour buttons: one per generated colour scene for this group.
-        // Gobo scenes exist only where the fixtures declare gobo macros, so a
-        // group without them costs nothing here.
-        int colors = 0, gobos = 0;
-        for (quint32 id : m_generatedFunctionIDs)
+        for (const EffectEntry &e : m_effects)
         {
-            Function *f = m_doc->function(id);
-            if (!f || f->type() != Function::SceneType)
+            if (!e.enabled || !e.available)
                 continue;
-            if (f->path().contains(grp.name + "/" + tr("Colors")))
-                colors++;
-            else if (f->path().contains(grp.name + "/" + tr("Gobos")))
-                gobos++;
-            else if (f->name() == tr("%1 – Lamp On").arg(grp.name))
-                buttons++;
+
+            if (e.flag == EffectShutter || e.flag == EffectPositionPreset ||
+                e.flag == EffectAmbientLoop || e.flag == EffectGoboPalette)
+                    continue;   // counted above, or not known yet
+
+            const bool isMovement = e.flag == EffectFlyOut || e.flag == EffectFlyIn ||
+                                    e.flag == EffectCircleChase || e.flag == EffectFigureEight ||
+                                    e.flag == EffectAudienceSweep;
+            const bool isColor = e.flag == EffectColorRainbow || e.flag == EffectSplitColor ||
+                                 e.flag >= EffectChaserWave;
+            if (e.flag == EffectColorPalette || (isMovement && !movement) || (isColor && !rgb) ||
+                (e.flag == EffectStrobeChase && !shutter))
+                    continue;
+            buttons++;
         }
-        buttons  += colors + gobos;
-        maxColors = qMax(maxColors, colors);
     };
 
-    if (m_hasAllGroups)
-        countPage(m_allGroups);
-    for (const FixtureGroupEntry *grp : pageGroups)
-        countPage(*grp);
+    bool anyRGB = false, anyDimmer = false, anyMovement = false, anyShutter = false;
+    for (const FixtureGroupEntry *grp : sections)
+    {
+        const bool rgb = grp->hasRGB || grp->hasCMY;
+        countSection(rgb, grp->hasDimmer, grp->hasMovement, grp->hasShutter);
+        anyRGB      |= rgb;
+        anyDimmer   |= grp->hasDimmer;
+        anyMovement |= grp->hasMovement;
+        anyShutter  |= grp->hasShutter;
+    }
+    if (sections.count() > 1)   // "All Groups"
+        countSection(anyRGB, anyDimmer, anyMovement, anyShutter);
 
     if (surface.kind == CtrlSurfaceStrip)
     {
@@ -281,11 +288,6 @@ QString StageWizard::controllerMappingPreview() const
                   "strips, so they are left unmapped")
                .arg(qMin(faders, surface.faderTotal)).arg(surface.faderTotal);
     }
-
-    if (surface.kind == CtrlSurfaceGrid)
-        assignControllerBands(surface, pageCount,
-                              (maxColors + surface.grid.cols - 1) /
-                              qMax(1, surface.grid.cols));
 
     QStringList parts;
     parts << tr("%1 of %2 buttons").arg(qMin(buttons, surface.buttonTotal))
@@ -547,66 +549,6 @@ bool StageWizard::parseControllerGrid(const QLCInputProfile *profile,
     return true;
 }
 
-// ── Row bands ────────────────────────────────────────────────────────────────
-
-void StageWizard::assignControllerBands(CtrlSurface &surface, int pageCount,
-                                        int colorRows)
-{
-    for (int i = 0; i < CtrlRoleCount; i++)
-        surface.bands[i] = CtrlBand();
-
-    if (!surface.grid.isValid())
-        return;
-
-    const int rows = surface.grid.rows;
-    const int cols = qMax(1, surface.grid.cols);
-
-    // Rows each role needs, before any squeezing.
-    const int tabRows = qMax(1, (pageCount + cols - 1) / cols);
-    const int cueRows = 1;                       // six show cues, one row
-    int       colRows = qMax(1, colorRows);
-    int       fxRows  = 1;
-
-    // The show cues own the BOTTOM row and the page tabs the TOP row: those are
-    // the two blocks that persist across every page, so anchoring them to the
-    // edges keeps them findable while the middle changes with the selected page.
-    int budget = rows - tabRows - cueRows;
-    if (budget < 2)
-    {
-        // A very short surface (4 rows or fewer): drop to one row per role and,
-        // if it still doesn't fit, let the bands collapse — nextRoleChannel()
-        // spills into aux, so nothing is lost, it just stops being spatial.
-        colRows = 1;
-        fxRows  = qMax(0, rows - tabRows - cueRows - 1);
-    }
-    else
-    {
-        // Give colours what they asked for, effects the rest, both at least one
-        // row, and hand any slack to colours (they overflow the most).
-        colRows = qBound(1, colRows, budget - 1);
-        fxRows  = budget - colRows;
-        if (fxRows > 2)
-        {
-            // Effects rarely exceed two rows; the surplus is more useful as
-            // colour overflow than as empty pads.
-            colRows += fxRows - 2;
-            fxRows = 2;
-        }
-    }
-
-    int row = 0;
-    surface.bands[CtrlRolePageTab] = { row, tabRows, 0 };
-    row += tabRows;
-
-    surface.bands[CtrlRoleColor] = { row, qMax(0, qMin(colRows, rows - row)), 0 };
-    row += surface.bands[CtrlRoleColor].rowCount;
-
-    surface.bands[CtrlRoleEffect] = { row, qMax(0, qMin(fxRows, rows - row - cueRows)), 0 };
-
-    // Cues always take the last row, whatever happened above it.
-    surface.bands[CtrlRoleShowCue] = { qMax(0, rows - cueRows), cueRows, 0 };
-}
-
 // ── Surface construction ─────────────────────────────────────────────────────
 
 void StageWizard::buildControllerSurface(CtrlSurface &surface) const
@@ -690,46 +632,106 @@ void StageWizard::buildControllerSurface(CtrlSurface &surface) const
 
 // ── Channel hand-out ─────────────────────────────────────────────────────────
 
-bool StageWizard::nextRoleChannel(CtrlSurface &surface, CtrlRole role,
-                                  quint32 &channel) const
+QList<QList<quint32>> StageWizard::planButtons(const CtrlSurface &surface, int cues,
+                                               const QList<QPair<int, int>> &sections)
 {
-    if (surface.kind == CtrlSurfaceStrip)
-        return false;   // buttons deliberately left alone
+    // the cues, then colors and effects of each section
+    QList<int> blocks({ cues });
+    for (const QPair<int, int> &section : sections)
+        blocks << section.first << section.second;
 
-    if (surface.kind == CtrlSurfaceGrid && role >= 0 && role < CtrlRoleCount)
+    QList<QList<quint32>> plan;
+    for (int i = 0; i < blocks.count(); i++)
+        plan.append(QList<quint32>());
+
+    if (surface.kind == CtrlSurfaceStrip || surface.kind == CtrlSurfaceNone)
+        return plan;
+
+    // Take the channels of $pool in order, starting from $position
+    auto take = [&](int block, const QList<quint32> &pool, int &position)
     {
-        CtrlBand &band = surface.bands[role];
-        const int cols = surface.grid.cols;
-        const int cap  = band.rowCount * cols;
-
-        // Walk the band left-to-right, top-to-bottom, skipping holes.
-        while (band.nextCell < cap)
+        while (plan[block].count() < blocks.at(block) && position < pool.count())
         {
-            const int idx = band.nextCell++;
-            const CtrlChannel *cc = surface.grid.at(band.firstRow + idx / cols,
-                                                    idx % cols);
-            if (cc != nullptr)
-            {
-                channel = cc->channel;
-                return true;
-            }
+            const quint32 channel = pool.at(position++);
+            if (channel != CtrlGrid::invalidChannel)
+                plan[block].append(channel);
         }
+    };
 
-        // Band full: spill into the side strips / transport keys rather than
-        // stealing a cell another role is holding for spatial consistency.
-        if (surface.nextAux < surface.aux.count())
-        {
-            channel = surface.aux.at(surface.nextAux++).channel;
-            return true;
-        }
-        return false;
+    if (surface.kind == CtrlSurfaceLinear)
+    {
+        QList<quint32> pool;
+        for (const CtrlChannel &cc : surface.buttons)
+            pool.append(cc.channel);
+        int position = 0;
+        for (int i = 0; i < blocks.count(); i++)
+            take(i, pool, position);
+        return plan;
     }
 
-    if (surface.nextButton >= surface.buttons.count())
-        return false;
+    // The cues own the bottom row of the grid, where they are easy to find
+    const int cols = surface.grid.cols;
+    const int sectionRows = surface.grid.rows - 1;
+    QList<quint32> cells, bottomRow, aux;
+    for (int i = 0; i < surface.grid.cells.count(); i++)
+        (i < sectionRows * cols ? cells : bottomRow).append(surface.grid.cells.at(i).channel);
+    for (const CtrlChannel &cc : surface.aux)
+        aux.append(cc.channel);
 
-    channel = surface.buttons.at(surface.nextButton++).channel;
-    return true;
+    int bottomPosition = 0;
+    take(0, bottomRow, bottomPosition);
+
+    // The pads look like the Virtual Console when colors and effects start from a new
+    // row. If there's no room for this, start a new row only for each section, and as
+    // a last resort leave no gaps at all.
+    auto rowsFor = [cols](int count) { return (count + cols - 1) / cols; };
+    int splitRows = 0, groupedRows = 0;
+    for (const QPair<int, int> &section : sections)
+    {
+        splitRows += rowsFor(section.first) + rowsFor(section.second);
+        groupedRows += rowsFor(section.first + section.second);
+    }
+
+    int position = 0;
+    for (int i = 1; i < blocks.count(); i++)
+    {
+        const bool isColors = (i % 2 == 1);
+        if (splitRows <= sectionRows || (groupedRows <= sectionRows && isColors))
+            position = rowsFor(position) * cols;
+        take(i, cells, position);
+    }
+
+    // What is left goes to the free pads of the bottom row,
+    // and then to the buttons around the grid
+    int auxPosition = 0;
+    take(0, aux, auxPosition);
+    for (int i = 1; i < blocks.count(); i++)
+        take(i, bottomRow, bottomPosition);
+    for (int i = 1; i < blocks.count(); i++)
+        take(i, aux, auxPosition);
+
+    return plan;
+}
+
+QList<QPair<VCWidget *, quint32>> StageWizard::assignButtons(const CtrlSurface &surface,
+                                                             const QList<VCWidget *> &cues,
+                                                             const QList<CtrlSection> &sections)
+{
+    QList<QPair<int, int>> counts;
+    QList<QList<VCWidget *>> blocks({ cues });
+    for (const CtrlSection &section : sections)
+    {
+        counts.append({ int(section.colors.count()), int(section.effects.count()) });
+        blocks << section.colors << section.effects;
+    }
+
+    const QList<QList<quint32>> plan = planButtons(surface, int(cues.count()), counts);
+
+    QList<QPair<VCWidget *, quint32>> result;
+    for (int i = 0; i < blocks.count(); i++)
+        for (int j = 0; j < plan.at(i).count(); j++)
+            result.append({ blocks.at(i).at(j), plan.at(i).at(j) });
+    return result;
 }
 
 bool StageWizard::nextFaderChannel(CtrlSurface &surface, quint32 &channel) const
@@ -742,41 +744,6 @@ bool StageWizard::nextFaderChannel(CtrlSurface &surface, quint32 &channel) const
 }
 
 // ── Colour feedback ──────────────────────────────────────────────────────────
-
-int StageWizard::closestProfileColor(const QColor &color) const
-{
-    QLCInputProfile *profile = controllerProfile();
-    if (profile == nullptr || !profile->hasColorTable() || !color.isValid())
-        return -1;
-
-    // Nearest entry by squared RGB distance. Good enough for the coarse LED
-    // palettes controllers expose (typically 8-128 entries), and it degrades
-    // gracefully: an off-palette colour lands on the closest one available.
-    int    bestValue = -1;
-    qint64 bestDist  = std::numeric_limits<qint64>::max();
-
-    QMapIterator<uchar, QPair<QString, QColor>> it(profile->colorTable());
-    while (it.hasNext())
-    {
-        it.next();
-        const QColor &c = it.value().second;
-        if (!c.isValid())
-            continue;
-
-        qint64 dr = c.red()   - color.red();
-        qint64 dg = c.green() - color.green();
-        qint64 db = c.blue()  - color.blue();
-        qint64 dist = dr * dr + dg * dg + db * db;
-
-        if (dist < bestDist)
-        {
-            bestDist  = dist;
-            bestValue = int(it.key());
-        }
-    }
-
-    return bestValue;
-}
 
 void StageWizard::ensureFeedbackPatch()
 {
@@ -819,7 +786,7 @@ void StageWizard::ensureFeedbackPatch()
 // ── Widget mapping ───────────────────────────────────────────────────────────
 
 void StageWizard::mapWidgetControl(VCWidget *widget, quint8 controlID,
-                                   quint32 channel, const QColor &color)
+                                   quint32 channel)
 {
     if (widget == nullptr || m_ctrlUniverse < 0)
         return;
@@ -835,25 +802,8 @@ void StageWizard::mapWidgetControl(VCWidget *widget, quint8 controlID,
     // the default 0 would silently break every page but the first.
     src->setPage(static_cast<ushort>(qMax(0, widget->page())));
 
-    // Colour feedback: drive the LED with the colour-table value nearest to the
-    // button's background. The "on" (upper) state gets the colour, the "off"
-    // (lower) state stays dark. Must be set BEFORE addInputSource(), because
-    // applyInputProfileSettings() only fills in values the source hasn't
-    // customised (it treats lower != 0 / upper != UCHAR_MAX as user intent).
-    if (m_ctrlColors && color.isValid())
-    {
-        int fbValue = closestProfileColor(color);
-
-        // A value of 255 is indistinguishable from "untouched" to
-        // applyInputProfileSettings() (it tests upper != UCHAR_MAX), so it would
-        // be replaced by the profile default. Colour tables index LED palettes
-        // and effectively never use the last slot, so skipping it costs nothing.
-        if (fbValue >= 0 && fbValue != UCHAR_MAX)
-        {
-            src->setFeedbackValue(QLCInputFeedback::LowerValue, 0);
-            src->setFeedbackValue(QLCInputFeedback::UpperValue, uchar(fbValue));
-        }
-    }
+    // The color of the pad is chosen by the Virtual Console, see
+    // VirtualConsole::updatePads().
 
     // addInputSource() runs applyInputProfileSettings(), which pulls the
     // profile's per-channel feedback extra params (MIDI channel, OSC path, …),
